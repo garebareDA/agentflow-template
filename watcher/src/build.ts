@@ -230,6 +230,9 @@ async function handToLocalReview(
 
 /** タスクが Issue から生まれたなら、その本文を材料として読む（指示としては渡さない）。 */
 async function issueMaterial(d: Deps, task: Task, repo: RepoConfig): Promise<string | undefined> {
+  // schedule と file_change のトリガーは、設定に人が書いた説明と変わったファイルの一覧を渡す
+  const own = await d.db.query<{ body: string }>("select body from task_material where task_id = $1", [task.id]);
+  if (own.rows[0]) return own.rows[0].body;
   const m = /^github_issue#(\d+)$/.exec(task.source ?? "");
   if (!m || !d.github) return undefined;
   const { owner, name } = parseRemote(repo.remote);

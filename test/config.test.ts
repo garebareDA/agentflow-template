@@ -51,3 +51,48 @@ test("remote のないリポジトリは手元だけで回す。GitHub 以外の
   c.repositories = [{ name: "x", remote: "https://example.com/me/x.git", stack: "web" }];
   assert.throws(() => validateConfig(c), /remote は GitHub/);
 });
+
+test("notify.digest を確かめる", () => {
+  const off = base();
+  off.notify.digest = false;
+  assert.doesNotThrow(() => validateConfig(off));
+  const badHour = base();
+  badHour.notify.digest = { hour: 24 };
+  assert.throws(() => validateConfig(badHour), /hour/);
+  const localRepo = base();
+  localRepo.repositories = [{ name: "hello", stack: "web" }];
+  localRepo.notify.digest = { repo: "hello" };
+  assert.throws(() => validateConfig(localRepo), /GitHub のリポジトリ/);
+});
+
+const repoNames = (c: any) => { c.repositories = [{ name: "hello", stack: "web" }]; return c; };
+
+test("schedule と file_change のトリガーを確かめる", () => {
+  const ok = repoNames(base());
+  ok.triggers.push(
+    { type: "schedule", name: "weekly", cron: "0 9 * * 1", repo: "hello", title: "依存の更新", criteria: ["テストが通る"] },
+    { type: "file_change", name: "product", paths: ["docs/product.md"], repo: "hello", title: "方針の変更を見直す" },
+  );
+  assert.doesNotThrow(() => validateConfig(ok));
+
+  const bad = (t: Record<string, unknown>, re: RegExp) => {
+    const c = repoNames(base());
+    c.triggers.push(t);
+    assert.throws(() => validateConfig(c), re);
+  };
+  bad({ type: "schedule", name: "w", cron: "0 9 * *", repo: "hello", title: "x" }, /cron/);
+  bad({ type: "schedule", name: "w", cron: "0 9 * * 1", repo: "nope", title: "x" }, /repo/);
+  bad({ type: "schedule", cron: "0 9 * * 1", repo: "hello", title: "x" }, /name/);
+  bad({ type: "schedule", name: "w", cron: "0 9 * * 1", repo: "hello" }, /title/);
+  bad({ type: "file_change", name: "f", paths: ["../x"], repo: "hello", title: "x" }, /paths/);
+  bad({ type: "file_change", name: "f", paths: [":(top)x"], repo: "hello", title: "x" }, /paths/);
+  bad({ type: "file_change", name: "f", paths: [], repo: "hello", title: "x" }, /paths/);
+  bad({ type: "file_change", name: "f", paths: ["a"], repo: "hello", title: "x", criteria: "書いた" }, /criteria/);
+
+  const dup = repoNames(base());
+  dup.triggers.push(
+    { type: "schedule", name: "same", cron: "0 9 * * 1", repo: "hello", title: "x" },
+    { type: "file_change", name: "same", paths: ["a"], repo: "hello", title: "y" },
+  );
+  assert.throws(() => validateConfig(dup), /重なって/);
+});

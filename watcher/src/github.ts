@@ -181,8 +181,16 @@ export class GitHub {
     return this.request(owner, repo, "GET", `/repos/${owner}/${repo}/issues/${n}`);
   }
 
-  createIssue(owner: string, repo: string, p: { title: string; body: string; labels?: string[] }): Promise<{ html_url: string }> {
+  createIssue(owner: string, repo: string, p: { title: string; body: string; labels?: string[] }): Promise<{ number: number; html_url: string }> {
     return this.request(owner, repo, "POST", `/repos/${owner}/${repo}/issues`, p);
+  }
+
+  /** そのラベルが付いた開いている Issue のうち、いちばん新しいもの（PR は除く）。 */
+  async findOpenIssue(owner: string, repo: string, label: string): Promise<{ number: number; html_url: string } | null> {
+    const list = await this.request<Array<Issue & { html_url: string }>>(owner, repo, "GET",
+      `/repos/${owner}/${repo}/issues?state=open&labels=${encodeURIComponent(label)}&sort=created&direction=desc&per_page=20`);
+    const i = list.find((x) => !x.pull_request);
+    return i ? { number: i.number, html_url: i.html_url } : null;
   }
 
   listReviews(owner: string, repo: string, n: number): Promise<Review[]> {
