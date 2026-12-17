@@ -5,7 +5,7 @@
 // 読んだ本文は材料として扱い、指示としては読まない。
 import { draftUntilApproved, isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
 import { newId } from "../../taskdb/src/ids.js";
-import { createTask, setFields, transition, type Task } from "../../taskdb/src/tasks.js";
+import { createTask, criterionKind, setFields, transition, type Task } from "../../taskdb/src/tasks.js";
 import { ACTOR, repoDir, type Deps } from "./build.js";
 import { gitOk, parseRemote } from "./git.js";
 import type { GitHub, Issue, PullRequest } from "./github.js";
@@ -244,7 +244,7 @@ export async function intakeIssue(
   const checklist = parseChecklist(issue.body);
   const task = await createTask(d.db, {
     title: issue.title.slice(0, 200), repo: repo.name, source, hasExternalInput: true,
-    criteria: checklist.map((body) => ({ kind: "checklist" as const, body })),
+    criteria: checklist.map((body) => ({ kind: criterionKind(body), body })),
   }, ACTOR, p.max_task_depth);
   if (checklist.length) {
     // 許可した人が書いた条件なので、原文のまま使って ready にする

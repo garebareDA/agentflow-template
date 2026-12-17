@@ -11,10 +11,10 @@
 // watcher はマージの処理を持たない（32）。
 import { resolve } from "node:path";
 import type pg from "pg";
-import { dockerSettings, execModeFor, isLocalRepo, loadConfig, type AgentflowConfig } from "../../taskdb/src/config.js";
+import { dockerSettings, execModeFor, isLocalRepo, loadConfig, testWriterEnabled, type AgentflowConfig } from "../../taskdb/src/config.js";
 import { pool } from "../../taskdb/src/db.js";
 import {
-  busyAgents, claimFix, claimNext, claimPlan, claimStage, costForTask, costToday, enforceLimits, expireLeases,
+  busyAgents, claimFix, claimNext, claimTestWrite, claimPlan, claimStage, costForTask, costToday, enforceLimits, expireLeases,
   expireStageLeases, runsToday, transition, type Task,
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
@@ -22,6 +22,7 @@ import { dailyDigest } from "./digest.js";
 import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
 import { BrowserQa, browserQaSettings, browserTarget } from "./browser-qa.js";
 import { runPlanner } from "./plan.js";
+import { runTestWriter } from "./testwrite.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { LinearMcp, mcpSettings } from "./linear.js";
@@ -91,7 +92,13 @@ export async function claimWork(
     const qa = await claimStage(d.db, "qa", "qa", lease, exclude);
     if (qa) return { task: qa, run: runQa };
   }
-  const next = await claimNext(d.db, "builder", lease);
+  // [test] の条件があるタスクは、ビルダーより先にテストを書く役に渡す
+  const tests = testWriterEnabled(d.cfg);
+  if (tests) {
+    const tw = await claimTestWrite(d.db, lease, exclude);
+    if (tw) return { task: tw, run: runTestWriter };
+  }
+  const next = await claimNext(d.db, "builder", lease, undefined, { skipUnwrittenTests: tests });
   if (next) return { task: next, run: dispatch };
   // ほかの仕事がないときだけ、条件のないタスクをプランナーに分けてもらう
   if (d.cfg.planner?.enabled) {

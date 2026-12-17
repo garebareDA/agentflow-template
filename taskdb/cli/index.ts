@@ -4,7 +4,7 @@
 import { loadConfig } from "../src/config.js";
 import { pool } from "../src/db.js";
 import { addMemory, approveMemory, searchMemories } from "../src/memory.js";
-import { claimNext, createTask, heartbeat, listTasks, transition, type Status } from "../src/tasks.js";
+import { claimNext, createTask, criterionKind, heartbeat, listTasks, transition, type Status } from "../src/tasks.js";
 import { args, need, print } from "../src/args.js";
 
 const HELP = `agentflow <command>
@@ -29,7 +29,7 @@ async function main(): Promise<void> {
   const db = pool("agent");
   try {
     if (group === "task" && cmd === "create") {
-      const criteria = a.list("criterion").map((body) => ({ kind: "checklist" as const, body }));
+      const criteria = a.list("criterion").map((body) => ({ kind: criterionKind(body), body }));
       const repo = need(a, "repo");
       if (!cfg.repositories.some((r) => r.name === repo)) throw new Error(`agentflow.yml の repositories に ${repo} がない`);
       const actor = a.str("as") ?? "cli";

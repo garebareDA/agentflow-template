@@ -4,7 +4,7 @@
 // タイトル、説明、受け入れ条件はトリガーの設定に書く。条件があれば ready、なければ needs_human にする。
 // 最初の1回は「今」を覚えるだけで、過去の分はタスクにしない。PC が止まっていた間の分は、まとめて1つだけ作る。
 import { isLocalRepo, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
-import { createTask, transition, type Task } from "../../taskdb/src/tasks.js";
+import { createTask, criterionKind, transition, type Task } from "../../taskdb/src/tasks.js";
 import { ACTOR, repoDir, type Deps } from "./build.js";
 import { lastFire, parseCron } from "../../taskdb/src/cron.js";
 import { git, gitOk } from "./git.js";
@@ -95,7 +95,7 @@ async function makeTask(d: Deps, repo: RepoConfig, t: Common, kind: "schedule" |
   }
   const task = await createTask(d.db, {
     title: t.title.slice(0, 200), repo: repo.name, source, priority: t.priority,
-    criteria: t.criteria.map((body) => ({ kind: "checklist" as const, body })),
+    criteria: t.criteria.map((body) => ({ kind: criterionKind(body), body })),
   }, ACTOR, d.cfg.trigger_policy.max_task_depth);
   const material = [t.body.trim(), extra.trim()].filter(Boolean).join("\n\n");
   if (material) await d.db.query("insert into task_material (task_id, body) values ($1, $2)", [task.id, material.slice(0, 20_000)]);

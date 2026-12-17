@@ -86,6 +86,8 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
   const local = isLocalRepo(repo);
   const branch = isFix ? task.branch! : branchName(task.id, task.attempts);
   const baseBranch = repo.default_branch ?? "main";
+  // 受け入れテストを固定したタスクは、テストのブランチから始める（PR の向き先は既定のブランチのまま）
+  const lockedTests = await lockedTestsBranch(db, task.id);
 
   let version = task.version;
   const dryRun = cfg.execution.local.runner === "dry-run";
@@ -96,7 +98,7 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
   if (!dryRun) {
     const wt = await ensureWorktree({
       repoDir: await workRepo(d.root, cfg, repo), worktreesDir: resolve(d.root, ds.worktreesDir),
-      repo: repo.name, taskId: task.id, branch, baseBranch, existingBranch: isFix,
+      repo: repo.name, taskId: task.id, branch, baseBranch: lockedTests ?? baseBranch, existingBranch: isFix,
     });
     wtPath = wt.path;
     if (!isFix) baseSha = wt.baseSha;
@@ -228,6 +230,15 @@ async function handToLocalReview(
   await transition(d.db, task.id, version, "in_review", ACTOR, `local ${branch} ${sha.slice(0, 7)}`,
     { local_review: true, built_by: "builder", pushed_sha: sha });
   d.log(`${task.id}: repositories/${repo.name} のブランチ ${branch} に置いた（${stat.files.length} ファイル、${stat.lines} 行）`);
+}
+
+/** 人が承認して固定した、受け入れテストのブランチ（なければ null）。 */
+export async function lockedTestsBranch(db: pg.Pool, taskId: string): Promise<string | null> {
+  const r = await db.query<{ target: string }>(
+    `select target from approval_requests
+      where task_id = $1 and kind = 'acceptance_tests' and status = 'approved' and target like 'agentflow/tests/%'
+      order by id desc limit 1`, [taskId]);
+  return r.rows[0]?.target ?? null;
 }
 
 /** タスクが Issue から生まれたなら、その本文を材料として読む（指示としては渡さない）。 */

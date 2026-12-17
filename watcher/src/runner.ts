@@ -33,6 +33,8 @@ export interface AgentReport {
   memories?: Array<{ kind: "decision" | "convention" | "lesson" | "fact"; scope: "task" | "repo" | "stack"; body: string }>;
   tasks?: Array<{ title: string; criteria: string[]; why: string }>;
   memory_rejects?: string[];   // reviewer: このタスクで提案されたメモリのうち、入れないもの
+  // test-writer: 書いた受け入れテスト。人が一覧を承認してから固定する
+  tests?: Array<{ idx: number; path: string; checks: string; failed_on_main: boolean; output: string }>;
 }
 
 const MEMORY_KINDS = ["decision", "convention", "lesson", "fact"];
@@ -170,6 +172,14 @@ export function readReport(outDir: string): AgentReport | null {
               why: cut(t.why, 1000),
             }))
             .filter((t) => t.criteria.length > 0)
+        : undefined,
+      tests: Array.isArray(r.tests)
+        ? r.tests
+            .filter((t) => Number.isInteger(t?.idx) && typeof t.path === "string" && t.path.trim())
+            .slice(0, 20).map((t) => ({
+              idx: t.idx, path: cut(t.path, 300).trim(), checks: cut(t.checks, 1000),
+              failed_on_main: t.failed_on_main === true, output: cut(t.output, 2000),
+            }))
         : undefined,
       memory_rejects: Array.isArray(r.memory_rejects)
         ? r.memory_rejects.filter((x): x is string => typeof x === "string").slice(0, 20).map((x) => x.slice(0, 100))
