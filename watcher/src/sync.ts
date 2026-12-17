@@ -115,7 +115,7 @@ async function syncOnePr(d: Deps, task: Task, repo: RepoConfig, owner: string, n
 }
 
 /** 人の指摘で直しに戻す。PR ごとの回数を超えたら人に渡す。 */
-async function toFix(d: Deps, task: Task, note: string): Promise<void> {
+export async function toFix(d: Deps, task: Task, note: string): Promise<void> {
   const r = await d.db.query<{ n: string }>(
     "select count(*) as n from task_events where task_id = $1 and note like 'human review:%'", [task.id]);
   if (Number(r.rows[0]?.n ?? 0) >= d.cfg.review_response.max_rounds_per_pr) {

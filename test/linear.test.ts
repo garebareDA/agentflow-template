@@ -132,3 +132,41 @@ test("タスクの状態をチケットの段階にする", () => {
   assert.equal(stageOf("merged"), "done");
   assert.equal(stageOf("needs_human"), null);
 });
+
+test("Linear: コメントを読むチケットを頼み、コメントの形を確かめる", async () => {
+  let prompt = "";
+  const exec: Exec = async (_cmd, args) => {
+    prompt = args[args.indexOf("-p") + 1]!;
+    return out({ complete: true, issues: [issue("ENG-1", "2026-12-17T01:00:00Z", { comments: [
+      { id: "c2", body: "@agent 名前を直して", createdAt: "2026-12-17T03:00:00Z", byMe: true, authorEmail: "Me@Example.com" },
+      { id: "c1", body: "先に書いた", createdAt: "2026-12-17T02:00:00Z", byMe: false, authorEmail: "x" },
+      { id: "bad id", body: "形が違う", createdAt: "2026-12-17T02:00:00Z" },
+      { id: "c3", body: "  ", createdAt: "2026-12-17T02:00:00Z" },
+    ] })] });
+  };
+  const { issues } = await new LinearMcp(mcpSettings(validateConfig(base())), exec).read("ENG", "2026-12-17T00:00:00Z", [], ["ENG-1", "nope"]);
+  assert.match(prompt, /コメントもすべて読む.*ENG-1/);
+  assert.doesNotMatch(prompt, /nope/);
+  assert.deepEqual(issues[0]!.comments!.map((c) => c.id), ["c1", "c2"]);
+  assert.equal(issues[0]!.comments![0]!.authorEmail, null);
+  assert.equal(issues[0]!.comments![1]!.authorEmail, "me@example.com");
+});
+
+test("設定: Linear のコメントを指摘にする決まり（既定は自分の @agent）", () => {
+  const c = base();
+  c.triggers.push(trigger());
+  c.triggers.push(trigger({ team: "GAME", review_comments: { from: ["me", "Lead@Example.com"], mention: "" } }));
+  c.triggers.push(trigger({ team: "OPS", review_comments: false }));
+  const [a, b, o] = linearTriggers(validateConfig(c));
+  assert.deepEqual(a!.review, { from: ["me"], mention: "@agent" });
+  assert.deepEqual(b!.review, { from: ["me", "lead@example.com"], mention: "" });
+  assert.equal(o!.review, null);
+  for (const [x, re] of [
+    [{ review_comments: { from: ["someone"] } }, /review_comments.from/],
+    [{ review_comments: "yes" }, /review_comments/],
+  ] as const) {
+    const bad = base();
+    bad.triggers.push(trigger(x));
+    assert.throws(() => validateConfig(bad), re);
+  }
+});

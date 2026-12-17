@@ -235,6 +235,15 @@ export function validateConfig(raw: unknown): AgentflowConfig {
         if (v !== undefined && (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !x))) problems.push(`linear_issue の pick.${k} は文字の一覧にする`);
       }
       if (Array.isArray(pick.creators) && pick.creators.some((x) => !email(x))) problems.push("linear_issue の pick.creators はメールアドレスの一覧にする");
+      const rc = t.review_comments as unknown;
+      if (rc !== undefined && rc !== false) {
+        const o = (rc ?? null) as Record<string, unknown> | null;
+        if (!o || typeof o !== "object" || Array.isArray(o)) problems.push("linear_issue の review_comments は false か、from と mention の表にする");
+        else {
+          if (o.from !== undefined && (!Array.isArray(o.from) || o.from.some((x) => x !== "me" && !email(x)))) problems.push("linear_issue の review_comments.from は me かメールアドレスの一覧にする");
+          if (o.mention !== undefined && (typeof o.mention !== "string" || o.mention.length > 50)) problems.push("linear_issue の review_comments.mention は短い文字にする（空なら呼びかけなしで読む）");
+        }
+      }
       const wb = (t.write_back ?? {}) as Record<string, unknown>;
       for (const [k, v] of Object.entries(wb)) {
         if (!["in_progress", "in_review", "done"].includes(k)) problems.push(`linear_issue の write_back に知らない段階: ${k}（in_progress、in_review、done）`);
