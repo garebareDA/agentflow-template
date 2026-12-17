@@ -11,6 +11,13 @@ export interface RepoConfig {
   stack: string;
   watch?: boolean;
   default_branch?: string;   // 既定は main
+  /** QA のしかた。browser なら、コンテナの QA の後に PC の Chrome（Claude in Chrome）でも確かめる（Web アプリ向け） */
+  qa?: {
+    mode?: "container" | "browser";
+    start?: string;          // 開発用サーバーを起こすコマンド（コンテナの中で動かす）
+    port?: number;           // サーバーが聞くポート。PC の 127.0.0.1 の同じポートだけに見せる
+    path?: string;           // 最初に開くパス
+  };
 }
 
 export interface AgentflowConfig {
@@ -30,7 +37,21 @@ export interface AgentflowConfig {
     agent_added_required: boolean;
     tests_must_fail_on_main: boolean;
   };
-  qa: { enabled: boolean; checks: string[]; e2e: boolean };
+  qa: {
+    enabled: boolean;
+    checks: string[];
+    e2e: boolean;
+    /** Chrome の QA で PC の Claude Code を動かすときの設定（書かなければ既定値） */
+    browser?: {
+      claude?: string;
+      model?: string;
+      timeout_seconds?: number;
+      ready_seconds?: number;
+      image?: string;
+      forward_image?: string;
+      outside_network?: string;
+    };
+  };
   review: { separate_reviewer: boolean; min_approvals: number; reviewer_model: string };
   improve: { enabled: boolean; max_rounds: number; fix: string[]; refactor_scope: string };
   review_response: {
@@ -125,9 +146,24 @@ export function validateConfig(raw: unknown): AgentflowConfig {
     if (r.remote !== undefined && !/github\.com[:/][^/]+\/[^/]+/.test(r.remote)) {
       problems.push(`repositories.${r.name} の remote は GitHub のもの（手元だけで回すなら remote を書かない）`);
     }
+    if (r.qa !== undefined) {
+      const q = r.qa as Record<string, unknown>;
+      if (!["container", "browser", undefined].includes(q.mode as string | undefined)) problems.push(`repositories.${r.name}.qa.mode は container か browser`);
+      if (q.mode === "browser") {
+        if (typeof q.start !== "string" || !q.start.trim()) problems.push(`repositories.${r.name}.qa.start に開発用サーバーを起こすコマンドを書く`);
+        if (!Number.isInteger(q.port) || (q.port as number) < 1024 || (q.port as number) > 65535) problems.push(`repositories.${r.name}.qa.port は 1024 から 65535 のポート`);
+        if (q.path !== undefined && (typeof q.path !== "string" || !/^\/[^\s]*$/.test(q.path) || q.path.startsWith("//"))) problems.push(`repositories.${r.name}.qa.path は / で始まるパス`);
+      }
+    }
   }
   for (const t of c.triggers ?? []) {
     if (!TRIGGER_TYPES.has(t.type)) problems.push(`知らないトリガー: ${t.type}`);
+  }
+  const ports = (c.repositories ?? []).filter((r) => r.qa?.mode === "browser").map((r) => r.qa!.port);
+  if (new Set(ports).size !== ports.length) problems.push("qa.mode: browser のリポジトリは、別々のポートにする");
+  const qb = (c.qa?.browser ?? {}) as Record<string, unknown>;
+  for (const k of ["timeout_seconds", "ready_seconds"]) {
+    if (qb[k] !== undefined && (typeof qb[k] !== "number" || (qb[k] as number) <= 0)) problems.push(`qa.browser.${k} は正の数`);
   }
   if ((c.trigger_policy?.allowed_actors ?? []).length === 0) {
     problems.push("trigger_policy.allowed_actors に自分の GitHub ID を入れる");

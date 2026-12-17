@@ -17,6 +17,7 @@ import {
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
 import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
+import { BrowserQa, browserQaSettings, browserTarget } from "./browser-qa.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
@@ -159,8 +160,10 @@ async function main(): Promise<void> {
   if (!tokens && cfg.execution.local.runner === "docker" && cfg.repositories.some((r) => !isLocalRepo(r))) {
     console.error("GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY_PATH（試すときは GITHUB_TOKEN）がないと push できない");
   }
+  // Web アプリの QA は、PC の Claude Code の Claude in Chrome で確かめる（qa.mode: browser。README）
+  const browserQa = cfg.repositories.some((r) => browserTarget(r)) ? new BrowserQa(browserQaSettings(cfg)) : null;
   const d: Deps = {
-    db: pool("agent"), cfg, root, log: console.log,
+    db: pool("agent"), cfg, root, log: console.log, browserQa,
     runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null,
   };
   const once = process.argv.includes("--once");

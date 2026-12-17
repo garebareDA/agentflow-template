@@ -14,6 +14,7 @@ import {
 import type { GitHub } from "./github.js";
 import { checkChanges, guardProblems } from "./guard.js";
 import { buildPrompt } from "./prompt.js";
+import type { BrowserQa } from "./browser-qa.js";
 import type { Runner, RunResult } from "./runner.js";
 
 export const ACTOR = "watcher";
@@ -23,6 +24,7 @@ export interface Deps {
   cfg: AgentflowConfig;
   runner: Runner;
   github: GitHub | null;
+  browserQa?: BrowserQa | null;  // qa.mode: browser のリポジトリがあるときだけ（PC の Claude Code と Chrome）
   root: string;               // テンプレートの場所（repositories/ と .worktrees/ の親）
   log: (s: string) => void;
   push?: typeof pushBranch;   // 試験で差し替える

@@ -6,6 +6,10 @@ repositories: []             # 最初のプロダクトは後で足す。例:
 #  - name: my-web
 #    remote: git@github.com:<あなた>/my-web.git
 #    stack: web
+#    qa:                         # Web アプリは PC の Chrome でも確かめる（README「Web アプリの QA を Chrome で確かめる」）
+#      mode: browser
+#      start: npm run dev -- --host 0.0.0.0 --port 5173
+#      port: 5173
 #  - name: my-game
 #    remote: git@github.com:<あなた>/my-game.git
 #    stack: game-unity

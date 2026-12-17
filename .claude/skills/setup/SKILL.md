@@ -32,8 +32,14 @@ description: 人がこのテンプレートを自分の PC で動かす準備を
    - `npm run watch -- --once` で1周、または `npm run watch` で回し続ける。進み具合は `npm run af-admin -- queue`
    - approved になったら、watcher のログに出る `git -C repositories/hello diff ...` で人に見てもらう。マージは人がする
 
+6. **Web アプリの QA を Chrome でするなら（任意）**
+   - 拡張機能の導入、Claude へのログイン、Chrome のプロフィールづくりは人がする。README の「Web アプリの QA を Chrome で確かめる」の 1 から 3 を見せる。ふだんのプロフィールでは使わず、サイトへのアクセスは `http://localhost/*` だけにしてもらう
+   - 確かめる: 人に `claude --chrome` を開いて `/chrome` でつながっているかを見てもらう
+   - リポジトリの `qa` に書く行（mode、start、port）を示し、人がコミットする
+
 ## うまくいかないとき
 - `docker` が権限で失敗する: Docker の本体が起きていないか、ユーザーが docker グループにいない
 - image が作れない: `CLAUDE_CODE_VERSION` が空か、存在しない版
 - タスクが進まない: watcher を起こした後に `agentflow.yml` を直した（起こし直す）、`--repo` の名前が `repositories` にない、または `execution.local.runner` が dry-run のまま（プロンプトを記録するだけ）
+- Chrome の QA で needs_human になる: Chrome が開いていない、拡張機能がつながっていない（`/chrome`）、`qa.start` でサーバーが起きない（`ready_seconds` を過ぎた）、ポートがほかで使われている
 - 依存パッケージを入れるプロジェクトは、まだ動かない（コンテナは Claude の API にしか出られない）
