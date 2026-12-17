@@ -13,26 +13,61 @@ Web アプリでもゲームでも同じ骨格を使います。設計の全体�
   - `agentflow_agent`: watcher とエージェントが使う。承認、設定、テストのハッシュは書けない。
   - `agentflow_human`: 人だけが `agentflow-admin` から使う。
 
-## はじめ方（ローカル）
-```bash
-cp .env.example .env        # パスワードを自分の値に変える。.env は Git に入れない
-npm ci --ignore-scripts
-npm run build
-docker compose up -d db     # 初回にスキーマとロールが入る
-```
+## 手元で動かす（GitHub なし）
+GitHub を使わず、PC の上だけでタスクを最後まで回せます。`agentflow.yml` の `repositories` で `remote` を書かないリポジトリは手元だけで回し、PR の代わりに `repositories/<名前>` にブランチを置きます。マージは人が手元でします。
 
-プロダクトを足すときは `repositories/` に clone し、`agentflow.yml` の `repositories` に書いて、人がコミットします。そのあと設定を DB に入れます。
-```bash
-HUMAN_DATABASE_URL=... node dist/taskdb/admin-cli/index.js settings sync
-```
-
-watcher を1回だけ回して、何が起きるかを見る（最初は `runner: dry-run` で、エージェントは起動しません）。
-```bash
-AGENT_DATABASE_URL=... node dist/watcher/src/index.js --once
-```
-
-## エージェントを実際に動かす（docker のランナー）
 人が用意するもの:
+- Docker（compose が使えるもの）、Node 22 以上、git
+- Claude の認証: `claude setup-token` で作るトークンか、API キー
+
+1. `.env` を作る。
+   ```bash
+   cp .env.example .env
+   ```
+   `.env` に次を書きます（Git には入れません）。
+   - 3つのパスワード（`AGENT_DATABASE_URL` と `HUMAN_DATABASE_URL` の中のパスワードも同じ値にする）
+   - `CLAUDE_CODE_OAUTH_TOKEN` か `ANTHROPIC_API_KEY`
+   - `CLAUDE_CODE_VERSION`（エージェントのコンテナに入れる Claude Code の版）
+2. 準備をまとめてする。DB と出口を起こし、エージェントの image を作り、watcher を作ります。
+   ```bash
+   npm run local:up
+   ```
+3. 試しのリポジトリを作り、`agentflow.yml` に足す。
+   ```bash
+   scripts/local-demo-repo.sh hello
+   ```
+   `agentflow.yml` の `repositories` に `- { name: hello, stack: web }` を足し、`execution.local.runner` を `docker` にして、人がコミットします。
+4. タスクを作る（`--ready` で、すぐに取られる状態にする）。
+   ```bash
+   npm run af -- task create --repo hello --title "掛け算の関数 mul を足す" \
+     --criterion "src/math.js に mul(a, b) があり、a と b の積を返す" \
+     --criterion "mul のテストを足し、npm test が通る" --ready
+   ```
+5. watcher を起こす。`npm run watch -- --once` なら1周だけ回ります。
+   ```bash
+   npm run watch
+   ```
+6. タスクは builder → reviewer → qa の順に進み、指摘があれば同じブランチで直します。approved になると、watcher のログに見方とマージのしかたが出ます。一覧は `npm run af-admin -- queue` で見られます。
+   ```bash
+   git -C repositories/hello diff main...<ブランチ>
+   git -C repositories/hello merge --no-ff <ブランチ>
+   ```
+   マージすると watcher が merged と記録します。直してほしいところがあれば、マージせずに `npm run af-admin -- review add --task <id> --by <名前> --body "<指摘>"` で直しに戻せます。
+
+手元だけのときの決まり:
+- エージェントのコンテナには、人のリポジトリではなく写し（`.worktrees/_mirror/<名前>`）の worktree だけを渡します。エージェントは人の main を動かせません
+- CI はありません。qa がコンテナの中でテストを動かし、受け入れ条件を1つずつ確かめます
+- コンテナは Claude の API にしか出られないので、依存パッケージを入れるプロジェクトはまだ動きません（最初は依存のないもので試す）
+- approved の前にマージすると、警告を残して needs_human にします。マージせずにブランチを消すと needs_human にします
+- スカッシュや cherry-pick でマージしたときは、`npm run af-admin -- task merged --task <id> --by <名前>` で記録します
+
+DB をこの版より前に作っていたら、足した列を入れます（新しく作るときは自動で入ります）。
+```bash
+docker compose exec -T db psql -U postgres -d agentflow < taskdb/migrations/005_local.sql
+```
+
+## GitHub と一緒に使う（PR を出す）
+`remote` を書いたリポジトリでは、watcher が push して PR を出します。手元で動かすときの用意に加えて、人が用意するもの:
 1. エージェントのイメージ。Claude Code の版を決めて作ります。
    ```bash
    docker build --build-arg CLAUDE_CODE_VERSION=<版> -t agentflow-agent runner/
@@ -70,17 +105,19 @@ GitHub との同期（PC は外から届かないので、`watcher.poll_seconds`
 
 ## コマンド
 エージェント用（`agentflow`）:
-- `task create | list | claim | heartbeat | move`
+- `task create | list | claim | heartbeat | move`（`npm run af -- ...` で `.env` を読んで動く）
 - `mem search | add | approve`（承認は proposed のメモリを、書いた役とは別の役が）
 
 MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | task_create | mem_search | mem_add`。作るものはすべて proposed。詳しくは `taskdb/mcp/README.md`
 
-人用（`agentflow-admin`、`HUMAN_DATABASE_URL` が要る）:
+人用（`agentflow-admin`、`HUMAN_DATABASE_URL` が要る。`npm run af-admin -- ...`）:
 - `queue`: 承認待ちの一覧
 - `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリなど
 - `criterion approve`: 受け入れ条件の承認
 - `criterion check --pass | --fail --reason ...`: manual の条件を確かめた結果。通らなければ直しに戻す
 - `tests lock`: main で失敗することを確かめた受け入れテストを固定（ハッシュを記録）
+- `review add`: 手元だけのとき、人のレビューの指摘を足して直しに戻す
+- `task merged`: 手元でスカッシュなどでマージしたときに merged と記録する
 - `settings sync`: agentflow.yml を DB に同期（人のコミットのときだけ）
 
 ## テスト
@@ -102,11 +139,13 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `runner/` | エージェントのコンテナと、外への出口（Claude の API だけ通す） |
 | `.claude/` | planner、builder、reviewer、qa、release、test-writer の定義、禁止コマンド、タスク分けのスキル |
 | `stacks/` | Web と Unity 用の ci.yml、release.yml、AGENTS.md への追記、product.md のひな形 |
-| `scripts/` | DB のユーザー作成、バックアップ、DB の試験 |
+| `scripts/` | 手元で動かす準備（`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、バックアップ、DB の試験 |
 
 ## まだ作っていないもの
 - docker のエージェントからメモリやタスクの提案を受け取る仕組み（今はコンテナから DB に触れない）
 - cloud のランナー
+- 手元だけのときの CI（今は qa がコンテナの中でテストを動かす）と、コンテナの中での依存パッケージの取得
+- GitHub と一緒に使うときも、手元と同じように写しから worktree を作る（今は repositories/<名前> の .git をコンテナに渡す。config と hooks は読み取り専用）
 - 承認待ちを1日1回まとめて知らせる仕組み（今は `agentflow-admin queue` で見る）
 - `schedule` と `file_change` のトリガー
 - release.yml の承認チェック

@@ -17,7 +17,10 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/test/*.test.js",
-    "watch": "node dist/watcher/src/index.js",
+    "watch": "node --env-file-if-exists=.env dist/watcher/src/index.js",
+    "af": "node --env-file-if-exists=.env dist/taskdb/cli/index.js",
+    "af-admin": "node --env-file-if-exists=.env dist/taskdb/admin-cli/index.js",
+    "local:up": "bash scripts/local-up.sh",
     "mcp": "node dist/taskdb/mcp/server.js"
   },
   "dependencies": {

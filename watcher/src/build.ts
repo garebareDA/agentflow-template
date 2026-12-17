@@ -2,17 +2,19 @@
 // push と PR を出す。push と PR は watcher だけがする（エージェントはトークンを持たない）。
 import { join, resolve } from "node:path";
 import type pg from "pg";
-import { dockerSettings, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
+import { dockerSettings, isLocalRepo, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
 import { branchName } from "../../taskdb/src/ids.js";
 import { fitToBudget, scopesForTask, searchMemories } from "../../taskdb/src/memory.js";
 import {
   criteriaFor, finishRun, heartbeat, openReviewItems, setFields, startRun, transition, type Task,
 } from "../../taskdb/src/tasks.js";
-import { commitsAhead, diffStat, ensureWorktree, headSha, isDirty, parseRemote, pushBranch } from "./git.js";
+import {
+  commitsAhead, commonDirOf, diffStat, ensureMirror, ensureWorktree, headSha, isDirty, parseRemote, pushBranch, pushLocal,
+} from "./git.js";
 import type { GitHub } from "./github.js";
 import { checkChanges, guardProblems } from "./guard.js";
 import { buildPrompt } from "./prompt.js";
-import { gitCommonDir, type Runner, type RunResult } from "./runner.js";
+import type { Runner, RunResult } from "./runner.js";
 
 export const ACTOR = "watcher";
 
@@ -26,8 +28,18 @@ export interface Deps {
   push?: typeof pushBranch;   // 試験で差し替える
 }
 
+/** 人のリポジトリ（repositories/<名前>）。 */
 export function repoDir(root: string, repo: RepoConfig): string {
   return resolve(root, "repositories", repo.name);
+}
+
+/**
+ * worktree を作る元。GitHub のリポジトリは repositories/<名前> から、手元だけで回すリポジトリは
+ * その写し（<worktrees_dir>/_mirror/<名前>）から作る。写しの origin は人のリポジトリ。
+ */
+export async function workRepo(root: string, cfg: AgentflowConfig, repo: RepoConfig): Promise<string> {
+  if (!isLocalRepo(repo)) return repoDir(root, repo);
+  return ensureMirror(repoDir(root, repo), resolve(root, dockerSettings(cfg).worktreesDir, "_mirror", repo.name));
 }
 
 /** 実行の結果から、次の状態を決める（git を見る前の判断）。 */
@@ -65,7 +77,8 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     return;
   }
   const ds = dockerSettings(cfg);
-  const isFix = !!(task.pr_number && task.branch);
+  const isFix = !!(task.branch && (task.pr_number || task.local_review));
+  const local = isLocalRepo(repo);
   const branch = isFix ? task.branch! : branchName(task.id, task.attempts);
   const baseBranch = repo.default_branch ?? "main";
 
@@ -77,7 +90,7 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
   let startHead = "";
   if (!dryRun) {
     const wt = await ensureWorktree({
-      repoDir: repoDir(d.root, repo), worktreesDir: resolve(d.root, ds.worktreesDir),
+      repoDir: await workRepo(d.root, cfg, repo), worktreesDir: resolve(d.root, ds.worktreesDir),
       repo: repo.name, taskId: task.id, branch, baseBranch, existingBranch: isFix,
     });
     wtPath = wt.path;
@@ -100,7 +113,7 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
   const result = await d.runner.run(
     {
       taskId: task.id, runId, role: "builder", prompt,
-      worktree: wtPath, gitCommonDir: dryRun ? "" : gitCommonDir(wtPath),
+      worktree: wtPath, gitCommonDir: dryRun ? "" : commonDirOf(wtPath),
       outDir: resolve(d.root, ds.worktreesDir, "_out", `${task.id}-${runId}`),
       timeoutMinutes: ds.maxRunMinutes,
     },
@@ -153,6 +166,7 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     return log(`${task.id}: push しない（${problems.join(" / ")}）`);
   }
 
+  if (local) return handToLocalReview(d, task, version, repo, wtPath, branch, reviewItems, stat);
   if (!d.github) {
     await transition(db, task.id, version, "needs_human", ACTOR, "GitHub のトークンがないので push できない");
     return;
@@ -184,8 +198,26 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     }
   }
   await transition(db, task.id, version, "in_review", ACTOR, `pushed ${sha.slice(0, 7)}`,
-    { pr_number: prNumber, built_by: "builder" });
+    { pr_number: prNumber, built_by: "builder", pushed_sha: sha });
   log(`${task.id}: PR #${prNumber} に push した（${stat.files.length} ファイル、${stat.lines} 行）`);
+}
+
+/**
+ * 手元だけで回すとき: PR の代わりに、人のリポジトリにブランチを置いてレビューに回す。
+ * 人はそのブランチを見て、よければ自分で main にマージする（エージェントはマージしない）。
+ */
+async function handToLocalReview(
+  d: Deps, task: Task, version: number, repo: RepoConfig, wtPath: string, branch: string,
+  reviewItems: Array<{ id: string }>, stat: { files: string[]; lines: number },
+): Promise<void> {
+  await pushLocal(wtPath, repoDir(d.root, repo), branch);
+  const sha = await headSha(wtPath);
+  for (const it of reviewItems) {
+    await d.db.query("update review_items set status = 'fixed', fixed_in = $2 where id = $1 and status = 'open'", [it.id, sha]);
+  }
+  await transition(d.db, task.id, version, "in_review", ACTOR, `local ${branch} ${sha.slice(0, 7)}`,
+    { local_review: true, built_by: "builder", pushed_sha: sha });
+  d.log(`${task.id}: repositories/${repo.name} のブランチ ${branch} に置いた（${stat.files.length} ファイル、${stat.lines} 行）`);
 }
 
 /** タスクが Issue から生まれたなら、その本文を材料として読む（指示としては渡さない）。 */

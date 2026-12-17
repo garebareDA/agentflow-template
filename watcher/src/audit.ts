@@ -2,7 +2,7 @@
 //   - 許可した人以外（ボットを含む）がマージした PR
 //   - PR を通らずに既定のブランチへ直接入ったコミット
 // 見つけたら agentflow-alert ラベルの Issue で知らせる。同じものは一度だけ。
-import type { RepoConfig } from "../../taskdb/src/config.js";
+import { isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
 import type { Deps } from "./build.js";
 import { parseRemote } from "./git.js";
 import { auditMerge } from "./rules.js";
@@ -61,7 +61,7 @@ export async function dailyAudit(d: Deps, now = new Date()): Promise<void> {
   const since = await due(d.db, "audit_merges", DAY_MS, now);
   if (!since) return;
   let ok = true;
-  for (const repo of d.cfg.repositories.filter((r) => r.watch !== false)) {
+  for (const repo of d.cfg.repositories.filter((r) => r.watch !== false && !isLocalRepo(r))) {
     try {
       const n = await auditRepo(d, repo, since);
       d.log(`${repo.name}: マージの確認を終えた（警告 ${n} 件）`);

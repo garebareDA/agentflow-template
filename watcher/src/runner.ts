@@ -88,6 +88,10 @@ export function dockerArgs(job: Job, o: DockerOptions, name: string, env = proce
     // worktree の .git はホストの絶対パスを指すので、同じパスで渡す
     "-v", `${job.worktree}:${job.worktree}:rw`,
     "-v", `${job.gitCommonDir}:${job.gitCommonDir}:rw`,
+    // config と hooks は読み取り専用にする。書けると、watcher が PC の上で git を動かしたときに
+    // エージェントの書いたコマンド（フック、fsmonitor、フィルター）が PC の上で動いてしまう
+    "-v", `${join(job.gitCommonDir, "config")}:${join(job.gitCommonDir, "config")}:ro`,
+    "-v", `${join(job.gitCommonDir, "hooks")}:${join(job.gitCommonDir, "hooks")}:ro`,
     "-v", `${job.outDir}:/out:rw`,
     "-v", `${resolve(o.agentflowDir, "AGENTS.md")}:/agentflow/AGENTS.md:ro`,
     "-v", `${resolve(o.agentflowDir, ".claude")}:/agentflow/.claude:ro`,
@@ -158,6 +162,7 @@ export class DockerRunner implements Runner {
     rmSync(job.outDir, { recursive: true, force: true });
     mkdirSync(job.outDir, { recursive: true });
     writeFileSync(join(job.outDir, "prompt.md"), job.prompt);
+    mkdirSync(join(job.gitCommonDir, "hooks"), { recursive: true });   // 読み取り専用で渡すために要る
     const name = `agentflow-${job.taskId}-${job.runId}`;
     const docker = this.o.docker ?? "docker";
     const child = spawn(docker, dockerArgs(job, this.o, name), { stdio: ["ignore", "pipe", "pipe"] });

@@ -7,7 +7,7 @@ export type ExecMode = "local" | "cloud";
 
 export interface RepoConfig {
   name: string;
-  remote: string;
+  remote?: string;           // 書かないと、手元だけで回す（push も PR もしない）
   stack: string;
   watch?: boolean;
   default_branch?: string;   // 既定は main
@@ -122,7 +122,9 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
   for (const r of c.repositories ?? []) {
     if (!r.name || !/^[a-z0-9][a-z0-9._-]*$/i.test(r.name)) problems.push(`repositories の name が不正: ${r.name}`);
-    if (!r.remote) problems.push(`repositories.${r.name} に remote がない`);
+    if (r.remote !== undefined && !/github\.com[:/][^/]+\/[^/]+/.test(r.remote)) {
+      problems.push(`repositories.${r.name} の remote は GitHub のもの（手元だけで回すなら remote を書かない）`);
+    }
   }
   for (const t of c.triggers ?? []) {
     if (!TRIGGER_TYPES.has(t.type)) problems.push(`知らないトリガー: ${t.type}`);
@@ -163,6 +165,11 @@ export function validateConfig(raw: unknown): AgentflowConfig {
 export function loadConfig(path = process.env.AGENTFLOW_CONFIG ?? "agentflow.yml"): AgentflowConfig {
   const text = readFileSync(path, "utf8");
   return validateConfig(parse(text));
+}
+
+/** remote のないリポジトリは、手元だけで回す（GitHub を使わない）。 */
+export function isLocalRepo(repo: RepoConfig): boolean {
+  return !repo.remote;
 }
 
 /** タスクの作業場所を決める。タスクの指定、リポジトリの指定、既定値の順。 */

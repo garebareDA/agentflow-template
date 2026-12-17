@@ -5,19 +5,20 @@
 //   - 期限切れのリースを外す、回数と金額の上限を超えたタスクを needs_human にする
 //   - 使い終わった worktree を片付ける（15）
 //   - 空きの数だけ、直し → レビュー → QA → 新しいタスクの順に取って動かす
+//   - 手元だけで回すリポジトリでは、人が手元でマージしたかを確かめる（syncLocal）
 // watcher はマージの処理を持たない（32）。
 import { resolve } from "node:path";
 import type pg from "pg";
-import { dockerSettings, execModeFor, loadConfig, type AgentflowConfig } from "../../taskdb/src/config.js";
+import { dockerSettings, execModeFor, isLocalRepo, loadConfig, type AgentflowConfig } from "../../taskdb/src/config.js";
 import { pool } from "../../taskdb/src/db.js";
 import {
   busyAgents, claimFix, claimNext, claimStage, costForTask, costToday, enforceLimits, expireLeases,
   expireStageLeases, runsToday, transition, type Task,
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
-import { ACTOR, runBuilder, type Deps } from "./build.js";
+import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
 import { runQa, runReview } from "./stages.js";
-import { syncIssues, syncPrs } from "./sync.js";
+import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
 import { DockerRunner, DryRunner, type Runner } from "./runner.js";
@@ -43,7 +44,7 @@ export async function janitor(d: Deps): Promise<string[]> {
       const status = r.rows[0]?.status;
       if (status && !["merged", "released"].includes(status)) continue;
       try {
-        await removeWorktree(resolve(d.root, "repositories", repo.name), path);
+        await removeWorktree(isLocalRepo(repo) ? await workRepo(d.root, d.cfg, repo) : repoDir(d.root, repo), path);
         done.push(path);
       } catch (e) {
         d.log(`worktree を片付けられない: ${path}（${e instanceof Error ? e.message : e}）`);
@@ -70,14 +71,16 @@ async function step(d: Deps, what: string, fn: () => Promise<unknown>): Promise<
 }
 
 /** 次に動かす仕事を1つ取る。直し、レビュー、QA を新しいタスクより先にする（PR を早く閉じるため）。 */
-export async function claimWork(d: Deps): Promise<{ task: Task; run: (d: Deps, t: Task) => Promise<void> } | null> {
+export async function claimWork(
+  d: Deps, exclude: string[] = [],
+): Promise<{ task: Task; run: (d: Deps, t: Task) => Promise<void> } | null> {
   const lease = d.cfg.claim.lease_minutes;
-  const fix = await claimFix(d.db, lease);
+  const fix = await claimFix(d.db, lease, exclude);
   if (fix) return { task: fix, run: dispatch };
-  if (d.github) {
-    const review = await claimStage(d.db, "in_review", "reviewer", lease);
+  if (d.github || d.cfg.repositories.some(isLocalRepo)) {
+    const review = await claimStage(d.db, "in_review", "reviewer", lease, exclude);
     if (review) return { task: review, run: runReview };
-    const qa = await claimStage(d.db, "qa", "qa", lease);
+    const qa = await claimStage(d.db, "qa", "qa", lease, exclude);
     if (qa) return { task: qa, run: runQa };
   }
   const next = await claimNext(d.db, "builder", lease);
@@ -87,6 +90,7 @@ export async function claimWork(d: Deps): Promise<{ task: Task; run: (d: Deps, t
 export async function tick(d: Deps): Promise<void> {
   const { db, cfg, log } = d;
   await step(d, "PR の同期", () => syncPrs(d));
+  await step(d, "手元のマージの確認", () => syncLocal(d));
   await step(d, "Issue の同期", () => syncIssues(d));
   await step(d, "毎日の確認", () => dailyAudit(d));
 
@@ -105,13 +109,24 @@ export async function tick(d: Deps): Promise<void> {
   const blocked = await claimBlocked(db, cfg);
   if (blocked) return log(`新しい claim を止めている: ${blocked}`);
 
+  // 空きの数だけ動かす。取ったけれどエージェントを起こさずに終わったもの（CI 待ちなど）は空きを使わない。
+  // そうしないと、待っている PR が空きを埋めて、新しいタスクがいつまでも取られない
   let free = cfg.claim.max_parallel_tasks - (await busyAgents(db));
-  const running: Array<Promise<void>> = [];
-  while (free-- > 0) {
-    const work = await claimWork(d);
+  const running: Array<Promise<unknown>> = [];
+  const tried: string[] = [];
+  for (let guard = 0; free > 0 && guard < 50; guard++) {
+    const work = await claimWork(d, tried);
     if (!work) break;
     const { task, run } = work;
-    running.push(run(d, task).catch((e: unknown) => log(`${task.id}: ${e instanceof Error ? e.message : e}`)));
+    tried.push(task.id);
+    let started = () => {};
+    const startedP = new Promise<"started">((r) => { started = () => r("started"); });
+    const runner: Runner = { run: (job, still) => { started(); return d.runner.run(job, still); } };
+    const p = run({ ...d, runner }, task)
+      .catch((e: unknown) => log(`${task.id}: ${e instanceof Error ? e.message : e}`))
+      .then(() => "done" as const);
+    running.push(p);
+    if ((await Promise.race([p, startedP])) === "started") free--;
   }
   await Promise.all(running);
 }
@@ -141,7 +156,7 @@ async function main(): Promise<void> {
   const cfg = loadConfig();
   const root = resolve(process.env.AGENTFLOW_ROOT ?? ".");
   const tokens = AppTokens.fromEnv();
-  if (!tokens && cfg.execution.local.runner === "docker") {
+  if (!tokens && cfg.execution.local.runner === "docker" && cfg.repositories.some((r) => !isLocalRepo(r))) {
     console.error("GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY_PATH（試すときは GITHUB_TOKEN）がないと push できない");
   }
   const d: Deps = {

@@ -3,11 +3,11 @@
 //   - Issue: 許可した人が作った Issue をタスクにする（github_issue トリガー）
 //   - 担当: Issue に人が付いていれば、そのタスクを人の担当として記録する
 // 読んだ本文は材料として扱い、指示としては読まない。
-import type { RepoConfig } from "../../taskdb/src/config.js";
+import { isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
 import { newId } from "../../taskdb/src/ids.js";
 import { createTask, setFields, transition, type Task } from "../../taskdb/src/tasks.js";
-import { ACTOR, type Deps } from "./build.js";
-import { parseRemote } from "./git.js";
+import { ACTOR, repoDir, type Deps } from "./build.js";
+import { gitOk, parseRemote } from "./git.js";
 import type { GitHub, Issue, PullRequest } from "./github.js";
 import { auditMerge, classifyHumanComment, isBot, parseChecklist } from "./rules.js";
 import { notify } from "./stages.js";
@@ -31,7 +31,7 @@ export async function raiseAlert(d: Deps, repo: RepoConfig, key: string, kind: s
     "insert into alerts (key, repo, kind, body) values ($1, $2, $3, $4) on conflict (key) do nothing", [key, repo.name, kind, body]);
   if ((r.rowCount ?? 0) === 0) return false;
   d.log(`警告: ${body}`);
-  if (d.github) {
+  if (d.github && !isLocalRepo(repo)) {
     const { owner, name } = parseRemote(repo.remote);
     const issue = await d.github.createIssue(owner, name, {
       title: `[agentflow] 確かめてください: ${kind}`, body, labels: ["agentflow-alert"],
@@ -178,7 +178,7 @@ export function issueTrigger(cfg: Deps["cfg"], repo: string): { labels: string[]
 /** Issue を取り込んでタスクにし、人の担当を記録する。 */
 export async function syncIssues(d: Deps): Promise<void> {
   if (!d.github) return;
-  for (const repo of d.cfg.repositories.filter((r) => r.watch !== false)) {
+  for (const repo of d.cfg.repositories.filter((r) => r.watch !== false && !isLocalRepo(r))) {
     const trigger = issueTrigger(d.cfg, repo.name);
     const syncAssignees = d.cfg.claim.humans.sync_github_assignees;
     if (!trigger && !syncAssignees) continue;
@@ -255,4 +255,45 @@ export async function syncAssignee(d: Deps, repo: RepoConfig, issue: Issue): Pro
   if (human === task.assignee) return;
   await setFields(d.db, task.id, task.version, human ? { assignee: human, assignee_type: "human" } : { assignee: null, assignee_type: null });
   d.log(`${task.id}: 人の担当を ${human ?? "なし"} にした`);
+}
+
+/**
+ * 手元だけで回すリポジトリ: 人が repositories/<名前> で main にマージしたかを確かめる。
+ *   - 置いたコミットが main に入っていて approved なら merged にする
+ *   - approved の前に入っていたら、警告を残して needs_human にする
+ *   - マージされずにブランチが消されていたら needs_human にする（PR が閉じられたのと同じ）
+ * 見るのは人のリポジトリだけ。エージェントのコンテナには渡していない。
+ */
+export async function syncLocal(d: Deps): Promise<void> {
+  const r = await d.db.query<Task>(
+    `select * from tasks where local_review and pushed_sha is not null
+      and status in ('in_progress', 'in_review', 'qa', 'approved')`);
+  for (const task of r.rows) {
+    const repo = repoOf(d, task);
+    if (!repo || !isLocalRepo(repo)) continue;
+    const dir = repoDir(d.root, repo);
+    const base = repo.default_branch ?? "main";
+    const sha = task.pushed_sha!;
+    if (!/^[0-9a-f]{40}$/.test(sha)) continue;
+    // 直しの実行で新しいコミットを置く前のものは、まだ決められない
+    if (task.status === "in_progress" && task.assignee_type === "agent") continue;
+    // コミットが消えていたら（ブランチを消して gc した）マージされていないとみなす
+    const merged = await gitOk(dir, ["merge-base", "--is-ancestor", sha, `refs/heads/${base}`]).catch(() => false);
+    if (merged) {
+      if (task.status === "approved") {
+        await transition(d.db, task.id, task.version, "merged", ACTOR, `手元で ${base} にマージされた`, { merged_by: "local" });
+        d.log(`${task.id}: 手元のマージを記録した（${task.branch}）`);
+      } else {
+        await raiseAlert(d, repo, `early-local:${repo.name}:${task.id}`, "merged_before_approval",
+          `${task.id}「${task.title}」のブランチ ${task.branch} が、レビューと QA を通る前に ${base} にマージされました（${task.status}）。`);
+        await transition(d.db, task.id, task.version, "needs_human", ACTOR, "承認の前にマージされた", { merged_by: "local" });
+      }
+      continue;
+    }
+    const exists = task.branch ? await gitOk(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${task.branch}`]) : false;
+    if (!exists) {
+      await transition(d.db, task.id, task.version, "needs_human", ACTOR,
+        `ブランチ ${task.branch ?? "?"} がマージされずに消された`, { local_review: false, branch: null, pushed_sha: null });
+    }
+  }
 }
