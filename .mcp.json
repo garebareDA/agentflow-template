@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "agentflow": {
+      "command": "node",
+      "args": [
+        "dist/taskdb/mcp/server.js"
+      ],
+      "env": {
+        "AGENT_DATABASE_URL": "${AGENT_DATABASE_URL}",
+        "AGENTFLOW_ROLE": "planner"
+      }
+    }
+  }
+}

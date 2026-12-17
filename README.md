@@ -73,6 +73,8 @@ GitHub との同期（PC は外から届かないので、`watcher.poll_seconds`
 - `task create | list | claim | heartbeat | move`
 - `mem search | add | approve`（承認は proposed のメモリを、書いた役とは別の役が）
 
+MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | task_create | mem_search | mem_add`。作るものはすべて proposed。詳しくは `taskdb/mcp/README.md`
+
 人用（`agentflow-admin`、`HUMAN_DATABASE_URL` が要る）:
 - `queue`: 承認待ちの一覧
 - `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリなど
@@ -95,6 +97,7 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `agentflow.yml` | トリガー、タスクの取得、受け入れ条件、レビュー、メモリ、実行の設定 |
 | `taskdb/migrations/` | スキーマ、状態の遷移、権限の分離、DB 側のチェック |
 | `taskdb/cli/`、`taskdb/admin-cli/` | エージェント用と人用の CLI |
+| `taskdb/mcp/` | タスクとメモリを扱う MCP サーバー（agent ロールだけ） |
 | `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub との同期、毎日の確認（マージのコードはない） |
 | `runner/` | エージェントのコンテナと、外への出口（Claude の API だけ通す） |
 | `.claude/` | planner、builder、reviewer、qa、release、test-writer の定義、禁止コマンド、タスク分けのスキル |
@@ -102,7 +105,7 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `scripts/` | DB のユーザー作成、バックアップ、DB の試験 |
 
 ## まだ作っていないもの
-- タスクとメモリを扱う MCP サーバー（`taskdb/mcp/`）
+- docker のエージェントからメモリやタスクの提案を受け取る仕組み（今はコンテナから DB に触れない）
 - cloud のランナー
 - 承認待ちを1日1回まとめて知らせる仕組み（今は `agentflow-admin queue` で見る）
 - `schedule` と `file_change` のトリガー
