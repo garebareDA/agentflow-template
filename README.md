@@ -183,6 +183,21 @@ GitHub との同期（PC は外から届かないので、`watcher.poll_seconds`
 
 1日1回（`merge.audit_bot_merges: daily`）、許可した人以外がマージした PR と、PR を通らずに既定のブランチへ入ったコミットを探し、見つけたら警告の Issue を立てます。
 
+## 承認待ちを1日1回まとめて見る
+watcher は毎日 `notify.digest.hour` 時（PC の時刻、既定 9 時）を過ぎた最初の回に、人が止めているものを1つの一覧にします。
+- マージ待ち（approved）、manual の条件を確かめる待ち、needs_human とその理由、人の承認待ち
+- いつも watcher のログと `.worktrees/_digest/<日付>.md` に書きます
+- `notify.digest.repo` に GitHub のリポジトリを書くと、`agentflow-digest` ラベルの Issue に毎日コメントします（なければ作ります）。GitHub の通知で届きます
+- 待っているものがない日は知らせません。止めるときは `notify.digest: false`
+
+```yaml
+notify:
+  via: [github]
+  digest:
+    hour: 9
+    repo: my-web
+```
+
 ## コマンド
 エージェント用（`agentflow`）:
 - `task create | list | claim | heartbeat | move`（`npm run af -- ...` で `.env` を読んで動く）
@@ -215,7 +230,7 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `taskdb/migrations/` | スキーマ、状態の遷移、権限の分離、DB 側のチェック |
 | `taskdb/cli/`、`taskdb/admin-cli/` | エージェント用と人用の CLI |
 | `taskdb/mcp/` | タスクとメモリを扱う MCP サーバー（agent ロールだけ） |
-| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub と Linear との同期、毎日の確認（マージのコードはない） |
+| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub と Linear との同期、毎日の確認と承認待ちのまとめ（マージのコードはない） |
 | `runner/` | エージェントのコンテナと、外への出口（Claude の API だけ通す） |
 | `.claude/` | planner、builder、reviewer、qa、release、test-writer の定義、禁止コマンド、タスク分けのスキル |
 | `.claude/skills/setup/` | 人が手元で準備するときの `/setup` スキル |
@@ -229,7 +244,6 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 - cloud のランナー
 - 手元だけのときの CI（今は qa がコンテナの中でテストを動かす）と、コンテナの中での依存パッケージの取得
 - GitHub と一緒に使うときも、手元と同じように写しから worktree を作る（今は repositories/<名前> の .git をコンテナに渡す。config と hooks は読み取り専用）
-- 承認待ちを1日1回まとめて知らせる仕組み（今は `agentflow-admin queue` で見る）
 - `schedule` と `file_change` のトリガー
 - release.yml の承認チェック
 - メモリのベクトル検索（今は全文検索）
