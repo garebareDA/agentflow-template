@@ -1,0 +1,13 @@
+# 監視する製品のリポジトリは Git に入れない
+repositories/*
+!repositories/.gitkeep
+
+# 秘密は入れない
+.env
+.env.*
+!.env.example
+
+node_modules/
+dist/
+.worktrees/
+*.log
