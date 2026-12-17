@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { dockerSettings, isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
+import { dockerSettings, draftUntilApproved, isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
 import { newId } from "../../taskdb/src/ids.js";
 import {
   criteriaFor, finishRun, heartbeat, setFields, startRun, transition, type Task,
@@ -47,6 +47,17 @@ async function backToFix(d: Deps, task: Task, version: number, note: string): Pr
   } else {
     await transition(d.db, task.id, version, "needs_human", ACTOR, `改善ループの上限に達した: ${note}`);
     await notify(d, task, "needs-human", `改善ループを ${d.cfg.improve.max_rounds} 周しても指摘が残りました。人の判断が要ります。\n\n${note}`);
+  }
+}
+
+/** PR のドラフトを切り替える。できなくても止めずにログに残す（次の同期でやり直す）。 */
+export async function setPrDraft(d: Deps, owner: string, name: string, n: number, draft: boolean): Promise<void> {
+  try {
+    const pr = await d.github!.getPr(owner, name, n);
+    if (pr.state !== "open" || pr.draft === draft || !pr.node_id) return;
+    await d.github!.setDraft(owner, name, pr.node_id, draft);
+  } catch (e) {
+    d.log(`PR #${n} を${draft ? "ドラフトに" : "レビュー待ちに"}できない（${e instanceof Error ? e.message : e}）`);
   }
 }
 
@@ -338,6 +349,11 @@ async function announceApproved(d: Deps, task: Task): Promise<void> {
       "マージすると、watcher が merged と記録します。",
     ].join("\n"));
     return;
+  }
+  // 改善ループが終わったので、ドラフトを外してから人を呼ぶ
+  if (repo && d.github && task.pr_number && draftUntilApproved(d.cfg)) {
+    const { owner, name } = parseRemote(repo.remote);
+    await setPrDraft(d, owner, name, task.pr_number, false);
   }
   await notify(d, task, "approved",
     "レビュー、CI、QA をすべて通りました。中身を見て、よければマージしてください。**エージェントはマージしません。**");

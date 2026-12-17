@@ -196,10 +196,12 @@ Web アプリのリポジトリは、コンテナの QA が通った後に、PC 
 
 ## PR を出した後（改善ループと人のレビュー）
 watcher は空きの数だけ、直し → レビュー → QA → 新しいタスクの順に仕事を取ります。どの役もマージはしません。
+
+PR は**ドラフトで出し、改善ループ（CI、レビュー、QA、直し）が終わって approved になるまでドラフトのまま**にします。approved でレビュー待ちにしてから人を呼ぶので、人が見るのはループを通った PR だけです。approved の後に人が直しを求めたり main と衝突したりして直しに戻ったら、またドラフトにします。`merge.draft_until_approved: false` で前の動き（最初からレビュー待ち）に戻せます。手元だけのときは、もともと approved まで人に知らせません。
 - **in_review**: CI を待ち、失敗なら失敗したチェックを指摘にして直しに戻す。通れば reviewer に差分と条件だけを渡す。reviewer の指摘は `review_items` に入り、PR にもコメントする
 - **qa**: 固定した受け入れテストのハッシュを確かめ（変えられていたら直しに戻す）、qa が条件を1つずつ確かめる。manual の条件は人が `agentflow-admin criterion check` で付ける（agent ロールには DB が付けさせない）
 - **直し**: 指摘があれば同じブランチで builder を動かし、同じ PR に push する。`improve.max_rounds` 周で残れば needs_human
-- **approved**: CI と指摘をもう一度確かめ、PR に `agentflow:approved` ラベルとコメントを付け、`review_response.allowed_reviewers` の先頭をレビュアーに指名する。マージは人が GitHub でする
+- **approved**: CI と指摘をもう一度確かめ、ドラフトを外し、PR に `agentflow:approved` ラベルとコメントを付け、`review_response.allowed_reviewers` の先頭をレビュアーに指名する。マージは人が GitHub でする
 
 GitHub との同期（PC は外から届かないので、`watcher.poll_seconds` ごとに問い合わせる）:
 - 人がマージしたら merged にし、マージした人を記録する。approved の前のマージや、許可した人以外のマージは警告の Issue（`agentflow-alert`）を立てる
