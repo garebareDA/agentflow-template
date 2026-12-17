@@ -108,6 +108,20 @@ triggers:
   #   labels: [agent]        # このラベルが付いたものだけ
   # - type: issue_comment    # PR の会話のコメントは、この呼びかけがあるものだけ指摘にする
   #   mention: "@agent"
+  # Linear のチケットを取り込む。運用はチームごとに違うので、チームごとに1つ書く（.env に LINEAR_API_KEY が要る）
+  # - type: linear_issue
+  #   team: ENG                    # Linear のチームのキー（チケットの ENG-123 の ENG）
+  #   repo: hello                  # どのリポジトリのタスクにするか（repositories の名前）
+  #   assignee: you@example.com    # 自分の Linear のメールアドレス。自分に付いたチケットだけ取り込む
+  #   pick:                        # 取り込む決まり（書かなければ、Todo などの「始める前」の状態すべて）
+  #     states: [Todo]             # このチームの状態の名前
+  #     labels: [agent]            # 書いたら、このどれかが付いたものだけ
+  #     creators: []               # 書いたら、この人が作ったものだけ（メールアドレス）
+  #   write_back:                  # 書いたら、タスクの進み具合をこのチームの状態の名前に動かす
+  #     in_progress: In Progress   # 作業、レビュー、QA の間
+  #     in_review: In Review       # approved（人のマージ待ち）
+  #     done: Done                 # マージされた
+  #   comment: true                # 受け入れ条件がないとき、チケットにそう書く
   # 人のレビュー（review_response）は、トリガーに書かなくても PR ごとに取り込む
   # 次のトリガーはまだ watcher が対応していない
   # - type: file_change

@@ -19,6 +19,8 @@ import { dailyAudit } from "./audit.js";
 import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
+import { Linear } from "./linear.js";
+import { linearTriggers, syncLinear } from "./linear-sync.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
 import { DockerRunner, DryRunner, type Runner } from "./runner.js";
@@ -92,6 +94,7 @@ export async function tick(d: Deps): Promise<void> {
   await step(d, "PR の同期", () => syncPrs(d));
   await step(d, "手元のマージの確認", () => syncLocal(d));
   await step(d, "Issue の同期", () => syncIssues(d));
+  await step(d, "Linear の同期", () => syncLinear(d));
   await step(d, "毎日の確認", () => dailyAudit(d));
 
   const expired = await expireLeases(db, ACTOR);
@@ -159,9 +162,11 @@ async function main(): Promise<void> {
   if (!tokens && cfg.execution.local.runner === "docker" && cfg.repositories.some((r) => !isLocalRepo(r))) {
     console.error("GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY_PATH（試すときは GITHUB_TOKEN）がないと push できない");
   }
+  const linear = Linear.fromEnv();
+  if (!linear && linearTriggers(cfg).length) console.error("linear_issue トリガーを使うには、.env に LINEAR_API_KEY を書く");
   const d: Deps = {
     db: pool("agent"), cfg, root, log: console.log,
-    runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null,
+    runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null, linear,
   };
   const once = process.argv.includes("--once");
   let stop = false;

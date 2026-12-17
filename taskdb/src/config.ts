@@ -107,6 +107,7 @@ const TRIGGER_TYPES = new Set([
   "task_created",
   "github_issue",
   "issue_comment",
+  "linear_issue",
   "pr_review",
   "file_change",
   "schedule",
@@ -128,6 +129,23 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   }
   for (const t of c.triggers ?? []) {
     if (!TRIGGER_TYPES.has(t.type)) problems.push(`知らないトリガー: ${t.type}`);
+    if (t.type === "linear_issue") {
+      const email = (x: unknown) => typeof x === "string" && /^[^@\s]+@[^@\s]+$/.test(x);
+      if (typeof t.team !== "string" || !/^[A-Z0-9]+$/i.test(t.team)) problems.push("linear_issue の team は Linear のチームのキー（ENG など）");
+      if (!(c.repositories ?? []).some((r) => r.name === t.repo)) problems.push(`linear_issue の repo は repositories にある名前にする: ${String(t.repo)}`);
+      if (!email(t.assignee)) problems.push("linear_issue の assignee に、自分の Linear のメールアドレスを入れる（自分に付いたチケットだけ取り込む）");
+      const pick = (t.pick ?? {}) as Record<string, unknown>;
+      for (const k of ["states", "labels", "creators"]) {
+        const v = pick[k];
+        if (v !== undefined && (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !x))) problems.push(`linear_issue の pick.${k} は文字の一覧にする`);
+      }
+      if (Array.isArray(pick.creators) && pick.creators.some((x) => !email(x))) problems.push("linear_issue の pick.creators はメールアドレスの一覧にする");
+      const wb = (t.write_back ?? {}) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(wb)) {
+        if (!["in_progress", "in_review", "done"].includes(k)) problems.push(`linear_issue の write_back に知らない段階: ${k}（in_progress、in_review、done）`);
+        else if (typeof v !== "string" || !v) problems.push(`linear_issue の write_back.${k} は、チームの状態の名前にする`);
+      }
+    }
   }
   if ((c.trigger_policy?.allowed_actors ?? []).length === 0) {
     problems.push("trigger_policy.allowed_actors に自分の GitHub ID を入れる");
