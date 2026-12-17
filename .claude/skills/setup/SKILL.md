@@ -32,8 +32,15 @@ description: 人がこのテンプレートを自分の PC で動かす準備を
    - `npm run watch -- --once` で1周、または `npm run watch` で回し続ける。進み具合は `npm run af-admin -- queue`
    - approved になったら、watcher のログに出る `git -C repositories/hello diff ...` で人に見てもらう。マージは人がする
 
+6. **Linear を使うなら（任意）**
+   - API キーは使わない。人に一度だけ、README の「Linear のチケットを取り込む」の `claude mcp add` の2行を打ってもらい、`claude` の `/mcp` でブラウザからログインしてもらう（ログインは人がする）
+   - 確かめる: `claude mcp list` に `linear-readonly`（と書くなら `linear`）が出て、つながっていること
+   - チームの運用を聞く: チームのキー、取ってよい状態の名前、ラベル、進み具合を返す状態の名前。README の「Linear のチケットを取り込む」の形で `agentflow.yml` に書く行を示し、人がコミットする
+   - 前の版の DB がある人は、README にある 006 のマイグレーションを入れてもらう
+
 ## うまくいかないとき
 - `docker` が権限で失敗する: Docker の本体が起きていないか、ユーザーが docker グループにいない
 - image が作れない: `CLAUDE_CODE_VERSION` が空か、存在しない版
 - タスクが進まない: watcher を起こした後に `agentflow.yml` を直した（起こし直す）、`--repo` の名前が `repositories` にない、または `execution.local.runner` が dry-run のまま（プロンプトを記録するだけ）
+- Linear のチケットが取り込まれない: 最初の1回は時刻を覚えるだけ。`poll_minutes` おきにしか見ない。チケットが自分に付いているか、`pick.states` の名前がチームの状態と同じかを見る。`Linear を読めない` と出たら、`claude` の `/mcp` でログインし直してもらう
 - 依存パッケージを入れるプロジェクトは、まだ動かない（コンテナは Claude の API にしか出られない）

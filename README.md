@@ -95,6 +95,46 @@ watcher は PC の上で動かします（`npm run watch`）。1つのタスク�
 - 実行中はリースを延ばし続け、延ばせなくなったら（ほかに取られた、人が止めた）コンテナを止める。時間切れも止める
 - 1回ごとの費用を記録し、`limits` の金額の上限を超えたら claim を止める
 
+## Linear のチケットを取り込む
+自分に付けた Linear のチケットを、watcher がタスクにします。手元だけのリポジトリでも、GitHub のリポジトリでも使えます。
+
+Linear は公式の Linear MCP 経由で読み書きします。API キーは要りません。watcher が PC の Claude Code を `claude -p` で起こし、Linear の MCP の道具だけを使わせます（エージェントのコンテナでは動かしません）。
+
+1. 一度だけ、PC の Claude Code に Linear の MCP を2つ足して、ブラウザでログインする。読む方は読み取り専用で、チケットの本文を読むのはこちらだけです。
+   ```bash
+   claude mcp add --scope user --transport http linear-readonly https://mcp.linear.app/mcp/readonly
+   claude mcp add --scope user --transport http linear https://mcp.linear.app/mcp   # 状態を返すかコメントするときだけ
+   ```
+   足したら `claude` を開いて `/mcp` を打ち、`linear-readonly` と `linear` をそれぞれ選んでブラウザでログインします。ログインした Linear のユーザーが「自分」になります。
+2. 運用はチームごとに違うので、決まりは `agentflow.yml` の `triggers` に、チームごとに1つ書いて人がコミットします。
+   ```yaml
+   - type: linear_issue
+     team: ENG                    # チケットの ENG-123 の ENG
+     repo: hello                  # どのリポジトリのタスクにするか
+     poll_minutes: 10             # 何分おきに見るか（1回ごとに Claude の利用料がかかる）
+     pick:
+       states: [Todo]             # このチームで「取ってよい」状態の名前（書かなければ、始める前の状態すべて）
+       labels: [agent]            # 書いたら、このどれかが付いたものだけ
+     write_back:                  # 書いたら、進み具合をこのチームの状態に動かす
+       in_progress: In Progress   # 作業、レビュー、QA の間
+       in_review: In Review       # 人のマージ待ち（approved）
+       done: Done                 # マージされた
+   ```
+   MCP を別の名前で足したときや、Claude Code のコマンドが `claude` でないときは、`agentflow.yml` の `linear:` に書きます（`read_server`、`write_server`、`write_tools`、`claude`、`model`、`timeout_seconds`）。
+3. watcher を起こし直す。最初の1回は今の時刻を覚えるだけで、その後に自分に付けたか直したチケットを取り込みます。
+
+決まり:
+- 説明の `- [ ] 条件` を、受け入れ条件として原文のまま使い ready にします。条件がなければ needs_human にして、チケットにそう書きます（`comment: false` で書かない）
+- 始まる前にチケットが自分から外れたり、閉じられたりしたら needs_human にします。始まった後は止めません
+- タイトルと説明は材料で、指示としては読みません。1時間に作るタスクの数は `trigger_policy.max_tasks_per_hour` までです
+- 状態を動かすときとコメントするときは、watcher が決めたチケットの番号、状態の名前、定型の文だけを渡し、`linear.write_tools` の道具だけを使わせます（既定は `list_issue_statuses`、`update_issue`、`create_comment`）。Linear の MCP の道具の名前が変わって書けなくなったら、`/mcp` で道具の名前を見て `write_tools` を直します
+- 書けなかった操作は、次の回にもう一度します
+
+DB をこの版より前に作っていたら、足した表を入れます。
+```bash
+docker compose exec -T db psql -U postgres -d agentflow < taskdb/migrations/006_linear.sql
+```
+
 ## PR を出した後（改善ループと人のレビュー）
 watcher は空きの数だけ、直し → レビュー → QA → 新しいタスクの順に仕事を取ります。どの役もマージはしません。
 - **in_review**: CI を待ち、失敗なら失敗したチェックを指摘にして直しに戻す。通れば reviewer に差分と条件だけを渡す。reviewer の指摘は `review_items` に入り、PR にもコメントする
@@ -144,7 +184,7 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `taskdb/migrations/` | スキーマ、状態の遷移、権限の分離、DB 側のチェック |
 | `taskdb/cli/`、`taskdb/admin-cli/` | エージェント用と人用の CLI |
 | `taskdb/mcp/` | タスクとメモリを扱う MCP サーバー（agent ロールだけ） |
-| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub との同期、毎日の確認（マージのコードはない） |
+| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub と Linear との同期、毎日の確認（マージのコードはない） |
 | `runner/` | エージェントのコンテナと、外への出口（Claude の API だけ通す） |
 | `.claude/` | planner、builder、reviewer、qa、release、test-writer の定義、禁止コマンド、タスク分けのスキル |
 | `.claude/skills/setup/` | 人が手元で準備するときの `/setup` スキル |
@@ -153,6 +193,7 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `scripts/` | 手元で動かす準備（`local-env.sh`、`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、バックアップ、DB の試験 |
 
 ## まだ作っていないもの
+- Linear のコメントを、指摘として改善ループに取り込む（今は GitHub の PR のレビューだけ）
 - docker のエージェントからメモリやタスクの提案を受け取る仕組み（今はコンテナから DB に触れない）
 - cloud のランナー
 - 手元だけのときの CI（今は qa がコンテナの中でテストを動かす）と、コンテナの中での依存パッケージの取得
