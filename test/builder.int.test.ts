@@ -124,3 +124,33 @@ test("GitHub と一緒でも、worktree は写しから作り、人のリポジ�
   assert.equal(sh(join(root, ".worktrees", "_mirror", "web"), "remote", "get-url", "origin"), sh(human, "remote", "get-url", "origin"));
   await db.end();
 });
+
+test("メモリは一覧をプロンプトに、本文を /out/memories.md に置き、読んだと報告したものだけ残す", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { root, cfg } = setup();
+  const { addMemory, approveMemory } = await import("../taskdb/src/memory.js");
+  const body = `ボタンの色は ${Date.now()} 番にそろえる\n理由: 前に揃っていなくて戻された`;
+  const m = await addMemory(db, { scope: "stack:web", kind: "convention", body, createdBy: "builder" });
+  await approveMemory(db, m.id, "reviewer");
+  const id = await readyTask(db, "メモリを読む");
+  const task = (await claimNext(db, "builder", 30))!;
+  assert.equal(task.id, id);
+  const jobs: Job[] = [];
+  const inner = new FakeRunner({ "src/mem.ts": "export const m = 1;\n" });
+  const runner: Runner = {
+    run: async (job) => {
+      jobs.push(job);
+      const r = await inner.run(job);
+      return { ...r, report: { status: "done", summary: "読んだ", memories_read: [m.id, "m_not_offered"] } };
+    },
+  };
+  await runBuilder({ db, cfg, root, log: () => {}, github: new FakeGitHub(), runner, push: async () => {} }, task);
+  const job = jobs[0]!;
+  assert.match(job.prompt, new RegExp(`\\(${m.id}, stack:web, convention\\) ボタンの色は`));
+  assert.ok(!job.prompt.includes("理由: 前に"), "プロンプトには1行目だけ");
+  assert.match(job.prompt, /\/out\/memories\.md/);
+  assert.ok(job.files!["memories.md"]!.includes(body));
+  const reads = await db.query("select memory_id from memory_reads where task_id = $1", [id]);
+  assert.deepEqual(reads.rows.map((r) => r.memory_id), [m.id]);
+  await db.end();
+});

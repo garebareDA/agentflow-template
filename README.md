@@ -280,6 +280,10 @@ notify:
 - `memories`（5件まで）: 次のタスクでも役に立つ学び。範囲は `task`、`repo`、`stack` のどれか（global は人だけが足す）。権限や守るパスに触れる内容は断る
   - そのタスクのレビュアーには、提案されたメモリも見せる。レビューを通ると、断られなかったものが active になる（書いた役とは別の役が承認する）
   - Issue など外の文を材料にしたタスクから出たメモリは external になり、レビュアーでは通さず、承認待ちに載る
+- 承認されたメモリの使い方: 書く役には、タスクの範囲（全体、リポジトリ、スタック、タスク）に合うメモリの一覧（id と1行目）をプロンプトで渡し、本文はすべて `/out/memories.md` に置く。どれが関係するかは、エージェントが一覧を読んで選び、本文を読む。埋め込みのモデルや Ollama は要らない
+  - 読んだメモリの id は、結果の `memories_read` に書いてもらい、`memory_reads` に残す（渡していない id は数えない）
+  - 一覧の量は `memory.max_tokens_per_task` まで。ファイルには新しい順に 500 件まで置く
+  - 人とプランナーは `mem search`（CLI）と `mem_search`（MCP）で、言葉で探せる（全文検索）
 - `tasks`（5件まで、受け入れ条件つき）: タスクの外で見つけた作業。親タスクの子として proposed で作り、承認待ちに載る。深さの上限と、1時間に作れる数の上限（`trigger_policy`）を守る
   - `agentflow-admin approve --request <id>` で承認すると、条件が必須になって ready になる。`reject` なら proposed のまま残し、取られない
 
@@ -287,27 +291,6 @@ notify:
 npm run af-admin -- queue                              # 承認待ち（agent_task、memory）を見る
 npm run af-admin -- approve --request 12 --by <自分>
 ```
-
-### メモリを意味で探す
-既定では、メモリは全文検索で探します。`memory.search: semantic` にすると、言葉が違っても意味の近いメモリから探します。
-
-```yaml
-memory:
-  search: semantic
-  embedding:
-    provider: ollama               # ollama か openai（OpenAI 互換の API）
-    url: http://127.0.0.1:11434
-    model: nomic-embed-text
-    # api_key_env: OPENAI_API_KEY  # openai のときだけ。キーは .env に書き、ここには変数の名前だけ
-```
-
-- 埋め込みを作るのは PC の上の watcher と CLI、MCP サーバーです。コンテナのエージェントは作りません
-- watcher は回るたびに、埋め込みのないメモリに 32 件ずつ埋め込みを付けます。モデルを変えると付け直し、違うモデルの埋め込みとは比べません
-- 実装する役には、タスクの題と受け入れ条件に近いメモリを渡します。`mem search` と `mem_search` は、渡した言葉に近いメモリを返します
-- 埋め込みを作れないとき（API が止まっている、まだ付いていない）は、全文検索で補います。止まりません
-- Ollama は人が PC に入れ、モデルを取ってきます（`ollama pull nomic-embed-text`）。文は PC の外に出ません
-- `openai` では、メモリの本文と探す言葉がその API に送られます。送ってよい内容かどうかを決めてから選んでください。費用もその API にかかります
-- DB には pgvector が要ります（`docker compose` の DB と、Nix の Postgres には入っています）
 
 ## 受け入れ条件のないタスクを、プランナーに分けてもらう
 `agentflow.yml` の `planner.enabled` を true にすると、受け入れ条件のないタスク（`- [ ] 条件` のない Issue や Linear のチケット、条件を書かずに `agentflow task create` したもの）を needs_human にせず、プランナーに回します。

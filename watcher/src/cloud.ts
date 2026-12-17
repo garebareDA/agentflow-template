@@ -13,7 +13,7 @@ import { userInfo } from "node:os";
 import type { AgentflowConfig } from "../../taskdb/src/config.js";
 import { dockerSettings } from "../../taskdb/src/config.js";
 import { git, headSha } from "./git.js";
-import { parseClaudeOutput, readReport, type DockerOptions, type Job, type RunResult, type Runner } from "./runner.js";
+import { parseClaudeOutput, readReport, writeJobFiles, type DockerOptions, type Job, type RunResult, type Runner } from "./runner.js";
 
 const AUTH_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
 const MAX_BUNDLE_BYTES = 200 * 1024 * 1024;
@@ -125,6 +125,7 @@ export class CloudRunner implements Runner {
     for (const dir of ["in", "out", "work", "agentflow"]) mkdirSync(join(stage, dir), { recursive: true });
     writeFileSync(join(job.outDir, "prompt.md"), job.prompt);
     writeFileSync(join(stage, "out", "prompt.md"), job.prompt);
+    writeJobFiles(join(stage, "out"), job.files);
     cpSync(resolve(this.o.agentflowDir, "AGENTS.md"), join(stage, "agentflow", "AGENTS.md"));
     cpSync(resolve(this.o.agentflowDir, ".claude"), join(stage, "agentflow", ".claude"), { recursive: true });
     // 送るのはタスクのブランチの git の中身だけ

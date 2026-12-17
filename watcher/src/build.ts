@@ -5,8 +5,7 @@ import { join, resolve } from "node:path";
 import type pg from "pg";
 import { dockerSettings, draftUntilApproved, isLocalRepo, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
 import { branchName } from "../../taskdb/src/ids.js";
-import { fitToBudget, scopesForTask, searchMemories } from "../../taskdb/src/memory.js";
-import { queryEmbedding, type Embedder } from "../../taskdb/src/embedding.js";
+import { fitToBudget, listMemories, recordMemoryReads, scopesForTask } from "../../taskdb/src/memory.js";
 import {
   criteriaFor, finishRun, heartbeat, openReviewItems, setFields, startRun, transition, type Task,
 } from "../../taskdb/src/tasks.js";
@@ -18,10 +17,13 @@ import type { GitHub } from "./github.js";
 import type { LinearSource } from "./linear.js";
 import type { CiRunner } from "./local-ci.js";
 import { checkChanges, guardProblems } from "./guard.js";
-import { buildPrompt } from "./prompt.js";
+import { buildPrompt, memoryFileBody, memorySummary } from "./prompt.js";
 import { takeProposals } from "./proposals.js";
 import type { BrowserQa } from "./browser-qa.js";
 import type { Runner, RunResult } from "./runner.js";
+
+// ファイルに置くメモリの数の上限（新しい順）
+const MEMORY_LIMIT = 500;
 
 export const ACTOR = "watcher";
 
@@ -36,7 +38,6 @@ export interface Deps {
   log: (s: string) => void;
   push?: typeof pushBranch;   // 試験で差し替える
   ci?: CiRunner | null;       // 手元だけのときの CI（docker のランナーで、ci を書いたリポジトリがあるときだけ）
-  embedder?: Embedder | null; // memory.search: semantic のときだけ（メモリを意味で探す）
   cloud?: Runner | null;      // execution.cloud.provider を書いたときだけ（人が用意したサーバーの Docker）
 }
 
@@ -142,19 +143,16 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     version = await setFields(db, task.id, version, { worktree: wt.path, branch, base_sha: baseSha });
   }
 
+  // メモリは、範囲に合うものを全部ファイルに置き、プロンプトには一覧だけを載せる。どれを読むかはエージェントが選ぶ
+  const allMemories = cfg.memory.enabled ? await listMemories(db, { scopes: scopesForTask(task, repo.stack), limit: MEMORY_LIMIT }) : [];
+  const memories = fitToBudget(allMemories.map((m) => ({ ...m, body: memorySummary(m.body) })), cfg.memory.max_tokens_per_task);
   const criteria = await criteriaFor(db, task.id);
-  // semantic のときは、タスクの題と受け入れ条件に意味の近いメモリから選ぶ（作れなければ新しい順）
-  const embedding = cfg.memory.enabled
-    ? await queryEmbedding(d.embedder ?? null, [task.title, ...criteria.map((c) => c.body)].join("\n"), d.log)
-    : undefined;
-  const memories = cfg.memory.enabled
-    ? fitToBudget(await searchMemories(db, {
-        scopes: scopesForTask(task, repo.stack), limit: 50, taskId: task.id, agent: "builder", embedding,
-      }), cfg.memory.max_tokens_per_task)
-    : [];
   const reviewItems = isFix ? await openReviewItems(db, task.id) : [];
   const material = await issueMaterial(d, task, repo);
-  const prompt = buildPrompt({ role: "builder", task, criteria, memories, branch, reviewItems, material });
+  const prompt = buildPrompt({
+    role: "builder", task, criteria, memories, branch, reviewItems, material,
+    memoryFile: allMemories.length ? { path: "/out/memories.md", total: allMemories.length } : undefined,
+  });
   const runId = await startRun(db, task.id, "builder", "local");
 
   const result = await d.runner.run(
@@ -163,6 +161,7 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
       worktree: wtPath, gitCommonDir: dryRun ? "" : commonDirOf(wtPath),
       outDir: resolve(d.root, ds.worktreesDir, "_out", `${task.id}-${runId}`),
       timeoutMinutes: ds.maxRunMinutes,
+      files: allMemories.length ? { "memories.md": memoryFileBody(allMemories) } : undefined,
     },
     async () => {
       const v = await heartbeat(db, task.id, version, "builder", cfg.claim.lease_minutes);
@@ -182,6 +181,10 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
   const j = judgeRun(result);
   await finishRun(db, runId, j.next, result.costUsd, result.report?.summary ?? null, `agentflow-${task.id}-${runId}`);
   if (j.next === "stop") return log(`${task.id}: ${j.note}`);
+  if (result.report?.memories_read?.length) {
+    await recordMemoryReads(db, task.id, "builder", result.report.memories_read, allMemories.map((m) => m.id))
+      .catch((e: unknown) => log(`${task.id}: 読んだメモリを残せない（${e instanceof Error ? e.message : e}）`));
+  }
   // メモリとタスクの提案は、結果がどうであれ proposed で受け取る（使うのは承認の後）
   await takeProposals({ db, cfg, log }, task, "builder", result.report).catch((e) =>
     log(`${task.id}: 提案を受け取れない（${e instanceof Error ? e.message : e}）`));
