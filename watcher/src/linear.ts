@@ -10,6 +10,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentflowConfig } from "../../taskdb/src/config.js";
+import { extractJson } from "./claude-print.js";
+
+export { extractJson };
 
 export interface LinearIssue {
   identifier: string;               // ENG-123
@@ -93,18 +96,6 @@ export function writePrompt(team: string, actions: LinearAction[]): string {
     "",
     '答えは {"results": [{"identifier": "ENG-1", "ok": true}]} の形の JSON だけにしてください。できなかったものは ok を false にします。',
   ].join("\n");
-}
-
-/** claude -p --output-format json の出力から、答えの JSON を取り出す。 */
-export function extractJson(stdout: string): unknown {
-  const last = stdout.trim().split("\n").filter(Boolean).at(-1) ?? "";
-  const outer = JSON.parse(last || "{}") as { result?: unknown; is_error?: boolean };
-  if (outer.is_error) throw new Error(`Claude Code がエラーを返した: ${String(outer.result ?? "").slice(0, 200)}`);
-  const text = String(outer.result ?? "");
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
-  if (start < 0 || end < start) throw new Error("Claude Code の答えに JSON がない");
-  return JSON.parse(text.slice(start, end + 1));
 }
 
 const str = (x: unknown, max: number) => (typeof x === "string" ? x.slice(0, max) : null);
