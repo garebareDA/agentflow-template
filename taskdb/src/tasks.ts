@@ -40,6 +40,8 @@ export interface Task {
   qa_sha: string | null;
   waiting_human: boolean;
   merged_by: string | null;
+  local_review: boolean;      // 手元のリポジトリにブランチを置いてレビューに回した（GitHub を使わない）
+  pushed_sha: string | null;  // 最後に置いたコミット
   version: number;
 }
 
@@ -66,10 +68,10 @@ type Q = pg.Pool | pg.PoolClient;
 /** watcher が書き換える列。状態は transition で変える。 */
 export type TaskField =
   | "pr_number" | "built_by" | "worktree" | "cloud_session" | "branch" | "base_sha" | "improve_round"
-  | "qa_sha" | "waiting_human" | "merged_by" | "assignee" | "assignee_type";
+  | "qa_sha" | "waiting_human" | "merged_by" | "assignee" | "assignee_type" | "local_review" | "pushed_sha";
 const TASK_FIELDS = new Set<string>([
   "pr_number", "built_by", "worktree", "cloud_session", "branch", "base_sha", "improve_round",
-  "qa_sha", "waiting_human", "merged_by", "assignee", "assignee_type",
+  "qa_sha", "waiting_human", "merged_by", "assignee", "assignee_type", "local_review", "pushed_sha",
 ]);
 
 /** 状態を変えずに列を書く。version が合うときだけ。新しい version を返す。 */
@@ -195,30 +197,34 @@ export async function transition(
  * レビューや QA の段階のタスクを1つ取る。状態は変えず、担当とリースだけ付ける。
  * 人の確認待ち（waiting_human）は取らない。
  */
-export async function claimStage(db: Q, status: "in_review" | "qa", role: string, leaseMinutes: number): Promise<Task | null> {
+export async function claimStage(
+  db: Q, status: "in_review" | "qa", role: string, leaseMinutes: number, exclude: string[] = [],
+): Promise<Task | null> {
   const r = await db.query<Task>(
     `update tasks set assignee = $2, assignee_type = 'agent', lease_until = now() + make_interval(mins => $3)
       where id = (select id from tasks
-                   where status = $1 and assignee is null and not waiting_human and pr_number is not null
+                   where status = $1 and assignee is null and not waiting_human and (pr_number is not null or local_review)
+                     and not (id = any($4::text[]))
                    order by priority, due_on nulls last, updated_at
                    limit 1 for update skip locked)
       returning *`,
-    [status, role, leaseMinutes],
+    [status, role, leaseMinutes, exclude],
   );
   return r.rows[0] ?? null;
 }
 
 /** 指摘を直す実行のために、レビューから戻ってきたタスクを取る。試行回数は増やさない。 */
-export async function claimFix(db: Q, leaseMinutes: number): Promise<Task | null> {
+export async function claimFix(db: Q, leaseMinutes: number, exclude: string[] = []): Promise<Task | null> {
   const r = await db.query<Task>(
     `update tasks set assignee = 'builder', assignee_type = 'agent',
             lease_until = now() + make_interval(mins => $1), runs = runs + 1
       where id = (select id from tasks
-                   where status = 'in_progress' and assignee is null and pr_number is not null
+                   where status = 'in_progress' and assignee is null and (pr_number is not null or local_review)
+                     and not (id = any($2::text[]))
                    order by priority, due_on nulls last, updated_at
                    limit 1 for update skip locked)
       returning *`,
-    [leaseMinutes],
+    [leaseMinutes, exclude],
   );
   const t = r.rows[0] ?? null;
   if (t) await logEvent(db, t.id, "builder", "in_progress", "in_progress", `fix round ${t.improve_round}`);
@@ -245,7 +251,7 @@ export async function expireLeases(db: Q, actor: string): Promise<string[]> {
   const r = await db.query<{ id: string }>(
     `select id, version from tasks
       where status = 'in_progress' and assignee_type = 'agent'
-        and coalesce(exec_mode, 'local') = 'local' and lease_until < now() and pr_number is null`,
+        and coalesce(exec_mode, 'local') = 'local' and lease_until < now() and pr_number is null and not local_review`,
   );
   const out: string[] = [];
   for (const row of r.rows as Array<{ id: string; version: number }>) {
@@ -256,10 +262,10 @@ export async function expireLeases(db: Q, actor: string): Promise<string[]> {
       // ほかで更新されたものは飛ばす
     }
   }
-  // PR のある直しの実行は ready に戻さず、担当だけ外して同じ PR で直し直す
+  // PR（または手元のブランチ）のある直しの実行は ready に戻さず、担当だけ外して同じ PR で直し直す
   const fix = await db.query<{ id: string }>(
     `update tasks set assignee = null, assignee_type = null, lease_until = null
-      where status = 'in_progress' and assignee_type = 'agent' and lease_until < now() and pr_number is not null
+      where status = 'in_progress' and assignee_type = 'agent' and lease_until < now() and (pr_number is not null or local_review)
       returning id`);
   out.push(...fix.rows.map((x) => x.id));
   return out;

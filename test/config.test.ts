@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
-import { ConfigError, execModeFor, validateConfig } from "../taskdb/src/config.js";
+import { ConfigError, execModeFor, isLocalRepo, validateConfig } from "../taskdb/src/config.js";
 
 const base = () => parse(readFileSync("agentflow.yml", "utf8"));
 
@@ -40,4 +40,14 @@ test("作業場所はタスク、リポジトリ、既定値の順で決まる",
   assert.equal(execModeFor(c, "web"), "cloud");
   assert.equal(execModeFor(c, "game"), "local");
   assert.equal(execModeFor(c, "web", "local"), "local");
+});
+
+test("remote のないリポジトリは手元だけで回す。GitHub 以外の remote は受け付けない", () => {
+  const c = base();
+  c.repositories = [{ name: "hello", stack: "web" }, { name: "web", remote: "git@github.com:me/web.git", stack: "web" }];
+  const cfg = validateConfig(c);
+  assert.equal(isLocalRepo(cfg.repositories[0]!), true);
+  assert.equal(isLocalRepo(cfg.repositories[1]!), false);
+  c.repositories = [{ name: "x", remote: "https://example.com/me/x.git", stack: "web" }];
+  assert.throws(() => validateConfig(c), /remote は GitHub/);
 });

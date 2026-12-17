@@ -21,6 +21,10 @@ const HELP = `agentflow-admin <command>
   criterion approve --task <id> --idx <n> --by <GitHub ID>   書き直しや追加の条件を必須にする
   criterion check --task <id> --idx <n> --by <GitHub ID> (--pass | --fail --reason <理由>)
                                             manual の条件を人が確かめた結果を付ける。通らなければ直しに戻す
+  review add --task <id> --by <名前> --body <指摘>
+                                            人のレビューの指摘を足し、直しに戻す（手元だけで回すとき。GitHub では PR に書く）
+  task merged --task <id> --by <名前>       手元でスカッシュや cherry-pick でマージしたとき、merged と記録する
+                                            （git merge なら watcher が自分で気づく）
   tests lock --task <id> --idx <n> --repo-dir <パス> --by <GitHub ID>
                                             受け入れテストのハッシュを固定する（実装前の main で失敗したものだけ、31）
   settings sync                             agentflow.yml を DB に同期する（人のコミットからだけ、10）
@@ -38,7 +42,7 @@ async function main(): Promise<void> {
         `select id, kind, task_id, target, summary, requested_by, created_at
            from approval_requests where status = 'pending' order by created_at`);
       const approved = await db.query(
-        "select id, title, repo, pr_number from tasks where status = 'approved' order by updated_at");
+        "select id, title, repo, pr_number, branch, local_review from tasks where status = 'approved' order by updated_at");
       const stuck = await db.query(
         "select id, title, repo from tasks where status = 'needs_human' order by updated_at");
       print({ approvals: reqs.rows, ready_to_merge: approved.rows, needs_human: stuck.rows });
@@ -99,6 +103,36 @@ async function main(): Promise<void> {
         }
       });
       print({ checked: `${task}#${idx}`, passed: pass });
+    } else if (group === "review" && cmd === "add") {
+      const task = need(a, "task");
+      const by = need(a, "by");
+      const body = need(a, "body");
+      const moved = await withTx(db, async (c) => {
+        const t = await c.query<{ improve_round: number; status: string }>(
+          "select improve_round, status from tasks where id = $1 for update", [task]);
+        const cur = t.rows[0];
+        if (!cur) throw new Error(`タスク ${task} がない`);
+        if (!["in_progress", "in_review", "qa", "approved"].includes(cur.status)) {
+          throw new Error(`タスクが ${cur.status} なので指摘を足せない（レビュー中、QA 中、approved のときだけ）`);
+        }
+        await c.query("insert into review_items (id, task_id, round, source, author, body) values ($1, $2, $3, 'human', $4, $5)",
+          [newId("ri"), task, cur.improve_round, by, body]);
+        if (cur.status === "in_progress") return false;   // 直しの途中なら、次のレビューで拾われる
+        await c.query(
+          `update tasks set status = 'in_progress', waiting_human = false, qa_sha = null, improve_round = improve_round + 1,
+                  assignee = null, assignee_type = null, lease_until = null where id = $1`, [task]);
+        await logEvent(c, task, by, cur.status, "in_progress", "human review: local");
+        return true;
+      });
+      print({ added: task, back_to_fix: moved });
+    } else if (group === "task" && cmd === "merged") {
+      const task = need(a, "task");
+      const by = need(a, "by");
+      const r = await db.query("update tasks set status = 'merged', merged_by = $2 where id = $1 and status = 'approved' returning id",
+        [task, by]);
+      if ((r.rowCount ?? 0) === 0) throw new Error("approved のタスクだけ merged にできる");
+      await logEvent(db, task, by, "approved", "merged", "merged locally (recorded by hand)");
+      print({ merged: task });
     } else if (group === "tests" && cmd === "lock") {
       const task = need(a, "task");
       const idx = Number(need(a, "idx"));

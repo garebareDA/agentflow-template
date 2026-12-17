@@ -15,6 +15,7 @@ services:
       - ./taskdb/migrations/002_rules.sql:/docker-entrypoint-initdb.d/002_rules.sql:ro
       - ./taskdb/migrations/003_runner.sql:/docker-entrypoint-initdb.d/003_runner.sql:ro
       - ./taskdb/migrations/004_loops.sql:/docker-entrypoint-initdb.d/004_loops.sql:ro
+      - ./taskdb/migrations/005_local.sql:/docker-entrypoint-initdb.d/005_local.sql:ro
       - ./scripts/db-init.sh:/docker-entrypoint-initdb.d/900_users.sh:ro
     ports:
       - "127.0.0.1:5432:5432"

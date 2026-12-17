@@ -60,6 +60,13 @@ test("docker の引数に秘密の値を出さない", () => {
   assert.ok(joined.includes("/tpl/AGENTS.md:/agentflow/AGENTS.md:ro"));
 });
 
+test("元の .git の config と hooks は読み取り専用で渡す", () => {
+  const joined = dockerArgs(job, opts, "n", {}).join(" ");
+  assert.ok(joined.includes("/r/.git:/r/.git:rw"));
+  assert.ok(joined.includes("/r/.git/config:/r/.git/config:ro"));
+  assert.ok(joined.includes("/r/.git/hooks:/r/.git/hooks:ro"));
+});
+
 test("network none では出口を付けない", () => {
   const args = dockerArgs(job, { ...opts, network: "none" }, "n", {});
   assert.ok(args.join(" ").includes("--network none"));

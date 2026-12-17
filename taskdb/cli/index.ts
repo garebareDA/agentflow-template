@@ -9,7 +9,8 @@ import { args, need, print } from "../src/args.js";
 
 const HELP = `agentflow <command>
 
-  task create --repo <名前> --title <題> [--criterion "<条件>"]... [--priority 1-3] [--due YYYY-MM-DD] [--parent <id>] [--exec local|cloud]
+  task create --repo <名前> --title <題> [--criterion "<条件>"]... [--priority 1-3] [--due YYYY-MM-DD] [--parent <id>] [--exec local|cloud] [--ready]
+                                                 --ready を付けると、作ってすぐ ready にする（受け入れ条件が要る）
   task list [--status <状態>]
   task claim --as <役名> [--repo <名前>]
   task claim --me <GitHub ID> --id <タスク>       人が担当として持つ
@@ -29,11 +30,15 @@ async function main(): Promise<void> {
   try {
     if (group === "task" && cmd === "create") {
       const criteria = a.list("criterion").map((body) => ({ kind: "checklist" as const, body }));
-      print(await createTask(db, {
-        title: need(a, "title"), repo: need(a, "repo"), priority: a.num("priority"), dueOn: a.str("due"),
+      const repo = need(a, "repo");
+      if (!cfg.repositories.some((r) => r.name === repo)) throw new Error(`agentflow.yml の repositories に ${repo} がない`);
+      const actor = a.str("as") ?? "cli";
+      const t = await createTask(db, {
+        title: need(a, "title"), repo, priority: a.num("priority"), dueOn: a.str("due"),
         parentTask: a.str("parent"), execMode: a.str("exec") as "local" | "cloud" | undefined, criteria,
         source: "cli",
-      }, a.str("as") ?? "cli", cfg.trigger_policy.max_task_depth));
+      }, actor, cfg.trigger_policy.max_task_depth);
+      print(a.flags.ready === true ? await transition(db, t.id, t.version, "ready", actor, "created ready") : t);
     } else if (group === "task" && cmd === "list") {
       print(await listTasks(db, a.str("status")));
     } else if (group === "task" && cmd === "claim" && a.str("me")) {

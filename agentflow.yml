@@ -10,6 +10,9 @@ repositories: []             # 最初のプロダクトは後で足す。例:
 #    remote: git@github.com:<あなた>/my-game.git
 #    stack: game-unity
 #    watch: true             # false にすると監視だけ止める
+#  - name: hello             # remote を書かないと、手元だけで回す（GitHub を使わない）
+#    stack: web              # repositories/hello に git のリポジトリを置く（scripts/local-demo-repo.sh で作れる）
+#                            # PR の代わりに repositories/hello にブランチを置き、マージは人が手元でする
 
 claim:
   enabled: true

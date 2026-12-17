@@ -3,22 +3,23 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { dockerSettings, type RepoConfig } from "../../taskdb/src/config.js";
+import { dockerSettings, isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
 import { newId } from "../../taskdb/src/ids.js";
 import {
   criteriaFor, finishRun, heartbeat, setFields, startRun, transition, type Task,
 } from "../../taskdb/src/tasks.js";
-import { ACTOR, judgeRun, repoDir, type Deps } from "./build.js";
-import { ensureWorktree, git } from "./git.js";
+import { ACTOR, judgeRun, workRepo, type Deps } from "./build.js";
+import { commonDirOf, ensureWorktree, git } from "./git.js";
 import { parseRemote } from "./git.js";
 import { buildPrompt } from "./prompt.js";
 import { ciState, qaDecision, reviewDecision } from "./rules.js";
-import { gitCommonDir, type AgentReport, type Role } from "./runner.js";
+import type { AgentReport, Role } from "./runner.js";
 
 const MAX_DIFF_CHARS = 200_000;
 
 interface Ctx {
   repo: RepoConfig;
+  local: boolean;   // 手元だけで回す（GitHub を見ない）
   owner: string;
   name: string;
   version: number;
@@ -49,9 +50,17 @@ async function backToFix(d: Deps, task: Task, version: number, note: string): Pr
 
 /** PR にコメントとラベルで知らせる（notify.via: github）。 */
 export async function notify(d: Deps, task: Task, label: string, body: string): Promise<void> {
-  if (!d.github || !task.pr_number) return;
   const repo = d.cfg.repositories.find((r) => r.name === task.repo);
   if (!repo) return;
+  if (isLocalRepo(repo)) {
+    // 手元だけのときは watcher のログと task_events に残す。一覧は agentflow-admin queue で見る
+    d.log(`【${label}】${task.id}「${task.title}」: ${body}`);
+    await d.db.query(
+      "insert into task_events (event_id, task_id, actor, from_status, to_status, note) values ($1, $2, $3, null, null, $4)",
+      [newId("ev"), task.id, ACTOR, `notify ${label}: ${body.slice(0, 1000)}`]).catch(() => undefined);
+    return;
+  }
+  if (!d.github || !task.pr_number) return;
   const { owner, name } = parseRemote(repo.remote);
   await d.github.comment(owner, name, task.pr_number, `**agentflow**（\`${task.id}\`）: ${body}`).catch(() => undefined);
   await d.github.addLabels(owner, name, task.pr_number, [`agentflow:${label}`]).catch(() => undefined);
@@ -61,7 +70,7 @@ export async function notify(d: Deps, task: Task, label: string, body: string): 
 async function prepare(d: Deps, task: Task, ctx: Ctx): Promise<{ path: string; head: string }> {
   const ds = dockerSettings(d.cfg);
   const wt = await ensureWorktree({
-    repoDir: repoDir(d.root, ctx.repo), worktreesDir: resolve(d.root, ds.worktreesDir), repo: ctx.repo.name,
+    repoDir: await workRepo(d.root, d.cfg, ctx.repo), worktreesDir: resolve(d.root, ds.worktreesDir), repo: ctx.repo.name,
     taskId: task.id, branch: task.branch!, baseBranch: ctx.repo.default_branch ?? "main", existingBranch: true,
   });
   await git(wt.path, ["fetch", "--quiet", "origin", `+refs/heads/${task.branch}:refs/remotes/origin/${task.branch}`]);
@@ -75,7 +84,7 @@ async function runAgent(d: Deps, task: Task, ctx: Ctx, role: Role, prompt: strin
   const runId = await startRun(d.db, task.id, role, "local");
   const result = await d.runner.run(
     {
-      taskId: task.id, runId, role, prompt, worktree: wtPath, gitCommonDir: gitCommonDir(wtPath),
+      taskId: task.id, runId, role, prompt, worktree: wtPath, gitCommonDir: commonDirOf(wtPath),
       outDir: resolve(d.root, ds.worktreesDir, "_out", `${task.id}-${runId}`), timeoutMinutes: ds.maxRunMinutes,
       model: role === "reviewer" && d.cfg.review.reviewer_model ? d.cfg.review.reviewer_model : undefined,
     },
@@ -93,22 +102,39 @@ async function runAgent(d: Deps, task: Task, ctx: Ctx, role: Role, prompt: strin
 
 function context(d: Deps, task: Task): Ctx | null {
   const repo = d.cfg.repositories.find((r) => r.name === task.repo);
-  if (!repo || !task.branch || !task.pr_number) return null;
+  if (!repo || !task.branch) return null;
+  if (isLocalRepo(repo)) {
+    return task.local_review ? { repo, local: true, owner: "", name: "", version: task.version } : null;
+  }
+  if (!task.pr_number) return null;
   const { owner, name } = parseRemote(repo.remote);
-  return { repo, owner, name, version: task.version };
+  return { repo, local: false, owner, name, version: task.version };
+}
+
+/** GitHub の PR を見る。開いていなければ null（マージや閉じたことは sync が扱う）。手元だけのときは見ない。 */
+async function openPr(d: Deps, task: Task, ctx: Ctx) {
+  if (ctx.local) return { sha: "" };
+  const pr = await d.github!.getPr(ctx.owner, ctx.name, task.pr_number!);
+  return pr.state === "open" ? { sha: pr.head.sha } : null;
+}
+
+/** CI の状態。手元だけのときは CI がないので、QA がテストを動かして確かめる。 */
+async function ci(d: Deps, ctx: Ctx, sha: string) {
+  if (ctx.local) return { state: "success" as const, failures: [] as string[] };
+  return ciState(await d.github!.checkRuns(ctx.owner, ctx.name, sha));
 }
 
 /** in_review: CI を見て、通っていればレビュアーを動かす。 */
 export async function runReview(d: Deps, task: Task): Promise<void> {
   const ctx = context(d, task);
-  if (!ctx || !d.github) return release(d, task, task.version);
-  const pr = await d.github.getPr(ctx.owner, ctx.name, task.pr_number!);
-  if (pr.state !== "open") return release(d, task, ctx.version);   // マージや閉じたことは sync が扱う
+  if (!ctx || (!ctx.local && !d.github)) return release(d, task, task.version);
+  const pr = await openPr(d, task, ctx);
+  if (!pr) return release(d, task, ctx.version);
 
-  const ci = ciState(await d.github.checkRuns(ctx.owner, ctx.name, pr.head.sha));
-  if (ci.state === "pending") return release(d, task, ctx.version);
-  if (ci.state === "failure") {
-    await addItems(d, task, "ci", ci.failures);
+  const checks = await ci(d, ctx, pr.sha);
+  if (checks.state === "pending") return release(d, task, ctx.version);
+  if (checks.state === "failure") {
+    await addItems(d, task, "ci", checks.failures);
     return backToFix(d, task, ctx.version, "CI が失敗した");
   }
 
@@ -129,7 +155,7 @@ export async function runReview(d: Deps, task: Task): Promise<void> {
   const items = (report.items ?? []).map((i) => (i.file ? `${i.file}${i.line ? `:${i.line}` : ""} ${i.body}` : i.body));
   await addItems(d, task, "reviewer", items);
   const human = await d.db.query("select 1 from review_items where task_id = $1 and source = 'human' and status = 'open'", [task.id]);
-  if (items.length) {
+  if (items.length && !ctx.local && d.github) {
     await d.github.comment(ctx.owner, ctx.name, task.pr_number!,
       `**agentflow のレビュアー**: ${items.length} 件の指摘を書いた役に戻します。\n\n${items.map((i) => `- ${i}`).join("\n")}`)
       .catch(() => undefined);
@@ -163,22 +189,24 @@ export function changedAcceptanceTests(
 /** qa: 受け入れテストの改変を確かめ、QA を動かし、条件ごとの合否を付ける。 */
 export async function runQa(d: Deps, task: Task): Promise<void> {
   const ctx = context(d, task);
-  if (!ctx || !d.github) return release(d, task, task.version);
-  const pr = await d.github.getPr(ctx.owner, ctx.name, task.pr_number!);
-  if (pr.state !== "open") return release(d, task, ctx.version);
+  if (!ctx || (!ctx.local && !d.github)) return release(d, task, task.version);
+  const pr = await openPr(d, task, ctx);
+  if (!pr) return release(d, task, ctx.version);
   if (!d.cfg.qa.enabled) return approve(d, task, ctx);   // QA を切ったときは CI と指摘だけで決める
 
   const rows = (await d.db.query<{ idx: number; kind: string; passed: boolean | null; test_path: string | null; file_hash: string | null }>(
     "select idx, kind, passed, test_path, file_hash from acceptance_criteria where task_id = $1 order by idx", [task.id])).rows;
 
+  // 手元だけのときは、ブランチの先頭を worktree を合わせてから読む
+  const wt = await prepare(d, task, ctx);
+  const head = ctx.local ? wt.head : pr.sha;
   // 人が manual を確かめ終えて戻ってきたとき、同じ先頭なら QA をやり直さない
-  if (task.qa_sha === pr.head.sha) {
+  if (task.qa_sha === head) {
     const again = qaDecision(rows, []);
     if (again === "approved") return approve(d, task, ctx);
     if (again === "wait_manual") return void (await setFields(d.db, task.id, ctx.version, { waiting_human: true, assignee: null, assignee_type: null }));
   }
 
-  const wt = await prepare(d, task, ctx);
   const tampered = changedAcceptanceTests(wt.path, rows);
   if (tampered.length) {
     await addItems(d, task, "qa", tampered);
@@ -249,11 +277,12 @@ export function applyQaReport(
 
 async function approve(d: Deps, task: Task, ctx: Ctx): Promise<void> {
   // 最後にもう一度: CI が通っていて、開いた指摘がないこと
-  const pr = await d.github!.getPr(ctx.owner, ctx.name, task.pr_number!);
-  const ci = ciState(await d.github!.checkRuns(ctx.owner, ctx.name, pr.head.sha));
-  if (ci.state === "pending") return release(d, task, ctx.version);
-  if (ci.state === "failure") {
-    await addItems(d, task, "ci", ci.failures);
+  const pr = await openPr(d, task, ctx);
+  if (!pr) return release(d, task, ctx.version);
+  const checks = await ci(d, ctx, pr.sha);
+  if (checks.state === "pending") return release(d, task, ctx.version);
+  if (checks.state === "failure") {
+    await addItems(d, task, "ci", checks.failures);
     return backToFix(d, task, ctx.version, "CI が失敗した");
   }
   const open = await d.db.query("select 1 from review_items where task_id = $1 and status in ('open', 'needs_human')", [task.id]);
@@ -263,9 +292,19 @@ async function approve(d: Deps, task: Task, ctx: Ctx): Promise<void> {
 }
 
 async function announceApproved(d: Deps, task: Task): Promise<void> {
+  const repo = d.cfg.repositories.find((r) => r.name === task.repo);
+  if (repo && isLocalRepo(repo)) {
+    const base = repo.default_branch ?? "main";
+    await notify(d, task, "approved", [
+      "レビューと QA を通りました。中身を見て、よければ自分でマージしてください。エージェントはマージしません。",
+      `  git -C repositories/${repo.name} diff ${base}...${task.branch}`,
+      `  git -C repositories/${repo.name} merge --no-ff ${task.branch}`,
+      "マージすると、watcher が merged と記録します。",
+    ].join("\n"));
+    return;
+  }
   await notify(d, task, "approved",
     "レビュー、CI、QA をすべて通りました。中身を見て、よければマージしてください。**エージェントはマージしません。**");
-  const repo = d.cfg.repositories.find((r) => r.name === task.repo);
   const reviewer = d.cfg.review_response.allowed_reviewers[0];
   if (d.github && repo && reviewer && task.pr_number) {
     const { owner, name } = parseRemote(repo.remote);
