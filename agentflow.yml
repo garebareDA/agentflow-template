@@ -99,13 +99,14 @@ notify:                      # 知らせ先。まずは GitHub の通知だけ�
 
 triggers:
   - type: task_created       # DB にタスクが入ったら（CLI や他のトリガーから）
-  # 次のトリガーは watcher の対応ができてから有効にする（導入の順番の 5）
-  # - type: github_issue     # Issue が作られたら proposed のタスクに（公開リポジトリでは既定で無効）
-  #   repos: all
-  #   labels: [agent]
-  # - type: issue_comment
+  # 使うときはコメントを外す
+  # - type: github_issue     # 許可した人が作った Issue をタスクに（公開リポジトリでは付けない）
+  #   repos: all             # またはリポジトリ名の一覧
+  #   labels: [agent]        # このラベルが付いたものだけ
+  # - type: issue_comment    # PR の会話のコメントは、この呼びかけがあるものだけ指摘にする
   #   mention: "@agent"
-  # - type: pr_review        # 許可した ID のレビューを、書いた役の追加作業にする
+  # 人のレビュー（review_response）は、トリガーに書かなくても PR ごとに取り込む
+  # 次のトリガーはまだ watcher が対応していない
   # - type: file_change
   #   paths: [docs/product.md]
   # - type: schedule

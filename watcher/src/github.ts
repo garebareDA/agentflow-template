@@ -76,6 +76,26 @@ export class AppTokens implements TokenSource {
   }
 }
 
+export interface User { login: string; type?: string }
+
+export interface Issue {
+  number: number;
+  title: string;
+  body: string | null;
+  user: User;
+  labels: Array<{ name: string }>;
+  assignees: User[];
+  pull_request?: unknown;
+  created_at: string;
+  updated_at: string;
+  state: "open" | "closed";
+}
+
+export interface Review { id: number; user: User; state: string; body: string | null; submitted_at: string }
+export interface ReviewComment { id: number; user: User; body: string; path?: string; line?: number | null; created_at: string }
+export interface CheckRun { name: string; status: string; conclusion: string | null; output?: { title?: string | null; summary?: string | null } }
+export interface Commit { sha: string; author: User | null; commit: { message: string; author: { name: string; date: string } } }
+
 export interface PullRequest {
   number: number;
   state: "open" | "closed";
@@ -86,6 +106,8 @@ export interface PullRequest {
   head: { ref: string; sha: string };
   base: { ref: string };
   html_url: string;
+  mergeable_state?: string;
+  updated_at?: string;
 }
 
 export class GitHub {
@@ -138,5 +160,62 @@ export class GitHub {
 
   requestReviewers(owner: string, repo: string, n: number, reviewers: string[]): Promise<unknown> {
     return this.request(owner, repo, "POST", `/repos/${owner}/${repo}/pulls/${n}/requested_reviewers`, { reviewers });
+  }
+
+  async paged<T>(owner: string, repo: string, path: string, maxPages = 5): Promise<T[]> {
+    const out: T[] = [];
+    const sep = path.includes("?") ? "&" : "?";
+    for (let page = 1; page <= maxPages; page++) {
+      const items = await this.request<T[]>(owner, repo, "GET", `${path}${sep}per_page=100&page=${page}`);
+      out.push(...items);
+      if (items.length < 100) break;
+    }
+    return out;
+  }
+
+  listIssuesSince(owner: string, repo: string, since: string): Promise<Issue[]> {
+    return this.paged(owner, repo, `/repos/${owner}/${repo}/issues?state=all&sort=updated&direction=asc&since=${encodeURIComponent(since)}`);
+  }
+
+  getIssue(owner: string, repo: string, n: number): Promise<Issue> {
+    return this.request(owner, repo, "GET", `/repos/${owner}/${repo}/issues/${n}`);
+  }
+
+  createIssue(owner: string, repo: string, p: { title: string; body: string; labels?: string[] }): Promise<{ html_url: string }> {
+    return this.request(owner, repo, "POST", `/repos/${owner}/${repo}/issues`, p);
+  }
+
+  listReviews(owner: string, repo: string, n: number): Promise<Review[]> {
+    return this.paged(owner, repo, `/repos/${owner}/${repo}/pulls/${n}/reviews`);
+  }
+
+  listReviewComments(owner: string, repo: string, n: number): Promise<ReviewComment[]> {
+    return this.paged(owner, repo, `/repos/${owner}/${repo}/pulls/${n}/comments`);
+  }
+
+  listIssueComments(owner: string, repo: string, n: number): Promise<ReviewComment[]> {
+    return this.paged(owner, repo, `/repos/${owner}/${repo}/issues/${n}/comments`);
+  }
+
+  async checkRuns(owner: string, repo: string, sha: string): Promise<CheckRun[]> {
+    const r = await this.request<{ check_runs: CheckRun[] }>(owner, repo, "GET",
+      `/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100`);
+    return r.check_runs;
+  }
+
+  listClosedPrs(owner: string, repo: string): Promise<PullRequest[]> {
+    return this.request(owner, repo, "GET", `/repos/${owner}/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=50`);
+  }
+
+  listCommitsSince(owner: string, repo: string, branch: string, since: string): Promise<Commit[]> {
+    return this.paged(owner, repo, `/repos/${owner}/${repo}/commits?sha=${encodeURIComponent(branch)}&since=${encodeURIComponent(since)}`);
+  }
+
+  pullsForCommit(owner: string, repo: string, sha: string): Promise<PullRequest[]> {
+    return this.request(owner, repo, "GET", `/repos/${owner}/${repo}/commits/${sha}/pulls`);
+  }
+
+  closePr(owner: string, repo: string, n: number): Promise<unknown> {
+    return this.request(owner, repo, "PATCH", `/repos/${owner}/${repo}/pulls/${n}`, { state: "closed" });
   }
 }

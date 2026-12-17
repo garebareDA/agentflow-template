@@ -51,6 +51,23 @@ watcher は PC の上で動かします（`npm run watch`）。1つのタスク�
 - 実行中はリースを延ばし続け、延ばせなくなったら（ほかに取られた、人が止めた）コンテナを止める。時間切れも止める
 - 1回ごとの費用を記録し、`limits` の金額の上限を超えたら claim を止める
 
+## PR を出した後（改善ループと人のレビュー）
+watcher は空きの数だけ、直し → レビュー → QA → 新しいタスクの順に仕事を取ります。どの役もマージはしません。
+- **in_review**: CI を待ち、失敗なら失敗したチェックを指摘にして直しに戻す。通れば reviewer に差分と条件だけを渡す。reviewer の指摘は `review_items` に入り、PR にもコメントする
+- **qa**: 固定した受け入れテストのハッシュを確かめ（変えられていたら直しに戻す）、qa が条件を1つずつ確かめる。manual の条件は人が `agentflow-admin criterion check` で付ける（agent ロールには DB が付けさせない）
+- **直し**: 指摘があれば同じブランチで builder を動かし、同じ PR に push する。`improve.max_rounds` 周で残れば needs_human
+- **approved**: CI と指摘をもう一度確かめ、PR に `agentflow:approved` ラベルとコメントを付け、`review_response.allowed_reviewers` の先頭をレビュアーに指名する。マージは人が GitHub でする
+
+GitHub との同期（PC は外から届かないので、`watcher.poll_seconds` ごとに問い合わせる）:
+- 人がマージしたら merged にし、マージした人を記録する。approved の前のマージや、許可した人以外のマージは警告の Issue（`agentflow-alert`）を立てる
+- マージされずに閉じた PR は needs_human にする
+- `allowed_reviewers` のレビュー本文と行へのコメント、`@agent` を含む PR のコメントを指摘として取り込み、直しに戻す（PR ごとに `max_rounds_per_pr` 回まで）。マージ、リリース、秘密、権限、守るファイルの話は作業にせず needs_human にする。直したら、どれを直したかを PR に返す
+- approved の PR が main と衝突したら、取り込んで直すよう直しに戻す
+- `triggers` に `github_issue` を書くと、`trigger_policy.allowed_actors` が作った Issue（`labels` を指定すればそのラベル付きだけ）をタスクにする。本文の `- [ ] 条件` を受け入れ条件にして ready に、条件がなければ needs_human にして Issue にコメントする。初回は起動した時点から読み、過去の Issue はタスクにしない
+- `claim.humans.sync_github_assignees` が true なら、Issue の担当者をタスクの人の担当として記録する（エージェントは取らない）
+
+1日1回（`merge.audit_bot_merges: daily`）、許可した人以外がマージした PR と、PR を通らずに既定のブランチへ入ったコミットを探し、見つけたら警告の Issue を立てます。
+
 ## コマンド
 エージェント用（`agentflow`）:
 - `task create | list | claim | heartbeat | move`
@@ -60,6 +77,7 @@ watcher は PC の上で動かします（`npm run watch`）。1つのタスク�
 - `queue`: 承認待ちの一覧
 - `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリなど
 - `criterion approve`: 受け入れ条件の承認
+- `criterion check --pass | --fail --reason ...`: manual の条件を確かめた結果。通らなければ直しに戻す
 - `tests lock`: main で失敗することを確かめた受け入れテストを固定（ハッシュを記録）
 - `settings sync`: agentflow.yml を DB に同期（人のコミットのときだけ）
 
@@ -77,18 +95,16 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `agentflow.yml` | トリガー、タスクの取得、受け入れ条件、レビュー、メモリ、実行の設定 |
 | `taskdb/migrations/` | スキーマ、状態の遷移、権限の分離、DB 側のチェック |
 | `taskdb/cli/`、`taskdb/admin-cli/` | エージェント用と人用の CLI |
-| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す（マージのコードはない） |
+| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub との同期、毎日の確認（マージのコードはない） |
 | `runner/` | エージェントのコンテナと、外への出口（Claude の API だけ通す） |
 | `.claude/` | planner、builder、reviewer、qa、release、test-writer の定義、禁止コマンド、タスク分けのスキル |
 | `stacks/` | Web と Unity 用の ci.yml、release.yml、AGENTS.md への追記、product.md のひな形 |
 | `scripts/` | DB のユーザー作成、バックアップ、DB の試験 |
 
 ## まだ作っていないもの
-- GitHub のトリガー（Issue、PR、レビュー）と、PR・レビューの取り込み
-- リポジトリごとの GitHub App と短命のトークン
 - タスクとメモリを扱う MCP サーバー（`taskdb/mcp/`）
 - cloud のランナー
-- bot のマージを毎日確かめる仕組み
-- 改善ループと、人のレビューに応えるループ
+- 承認待ちを1日1回まとめて知らせる仕組み（今は `agentflow-admin queue` で見る）
+- `schedule` と `file_change` のトリガー
 - release.yml の承認チェック
 - メモリのベクトル検索（今は全文検索）
