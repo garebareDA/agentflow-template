@@ -19,7 +19,7 @@ import {
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
 import { dailyDigest } from "./digest.js";
-import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
+import { ACTOR, runBuilder, workRepo, type Deps } from "./build.js";
 import { BrowserQa, browserQaSettings, browserTarget } from "./browser-qa.js";
 import { runPlanner } from "./plan.js";
 import { runTestWriter } from "./testwrite.js";
@@ -54,7 +54,7 @@ export async function janitor(d: Deps): Promise<string[]> {
       const status = r.rows[0]?.status;
       if (status && !["merged", "released"].includes(status)) continue;
       try {
-        await removeWorktree(isLocalRepo(repo) ? await workRepo(d.root, d.cfg, repo) : repoDir(d.root, repo), path);
+        await removeWorktree(await workRepo(d.root, d.cfg, repo), path);
         done.push(path);
       } catch (e) {
         d.log(`worktree を片付けられない: ${path}（${e instanceof Error ? e.message : e}）`);

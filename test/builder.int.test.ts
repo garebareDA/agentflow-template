@@ -102,3 +102,25 @@ test("守るパスを変えたら push せず needs_human", { skip: !url }, asyn
   assert.deepEqual(pushed, []);
   await db.end();
 });
+
+test("GitHub と一緒でも、worktree は写しから作り、人のリポジトリの .git はコンテナに渡さない", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { root, cfg } = setup();
+  const human = join(root, "repositories", "web");
+  const id = await readyTask(db, "写しから");
+  const task = (await claimNext(db, "builder", 30, "web"))!;
+  assert.equal(task.id, id);
+  const dirs: string[] = [];
+  const inner = new FakeRunner({ "src/m.ts": "export const m = 1;\n" });
+  const runner: Runner = { run: (job) => { dirs.push(job.gitCommonDir); return inner.run(job); } };
+  const pushed: string[] = [];
+  await runBuilder({ db, cfg, root, log: () => {}, github: new FakeGitHub(), runner,
+    push: async (_w, _u, b) => { pushed.push(b); } }, task);
+  assert.deepEqual(dirs, [join(root, ".worktrees", "_mirror", "web", ".git")]);
+  assert.equal(pushed.length, 1);
+  assert.equal(sh(human, "worktree", "list").split("\n").length, 1);           // 人のリポジトリに worktree はない
+  assert.equal(sh(human, "branch", "--list", "agent/*"), "");                   // ブランチも作らない
+  // 写しの origin は人のリポジトリの origin（GitHub）と同じ
+  assert.equal(sh(join(root, ".worktrees", "_mirror", "web"), "remote", "get-url", "origin"), sh(human, "remote", "get-url", "origin"));
+  await db.end();
+});

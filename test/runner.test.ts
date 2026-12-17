@@ -2,14 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, createVerify } from "node:crypto";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkChanges, guardProblems, matches } from "../watcher/src/guard.js";
 import { commitsAhead, diffStat, ensureWorktree, isDirty, parseRemote } from "../watcher/src/git.js";
 import { appJwt } from "../watcher/src/github.js";
 import { dockerArgs, gitCommonDir, parseClaudeOutput, readReport, type Job } from "../watcher/src/runner.js";
-import { judgeRun } from "../watcher/src/build.js";
+import { judgeRun, workRepo } from "../watcher/src/build.js";
+import { validateConfig } from "../taskdb/src/config.js";
+import { parse } from "yaml";
 
 const protectedPaths = [".github/workflows/", "AGENTS.md", "tests/acceptance/", "docs/product.md"];
 const deps = ["package.json", "package-lock.json", "Packages/manifest.json"];
@@ -176,3 +178,35 @@ test("結果に書いたメモリとタスクの提案を読む（形の違う�
   assert.deepEqual(r.tasks, [{ title: "直す", criteria: ["通る"], why: "壊れている" }]);
   assert.deepEqual(r.memory_rejects, ["m_1"]);
 });
+
+test("GitHub のリポジトリ: 前の版が人のリポジトリから作った worktree は、写しに移るときに片付ける", async () => {
+  const root = mkdtempSync(join(tmpdir(), "af-legacy-"));
+  const origin = join(root, "origin.git");
+  const seed = join(root, "seed");
+  gsh(root, "init", "-q", "--bare", "-b", "main", origin);
+  gsh(root, "init", "-q", "-b", "main", seed);
+  writeFileSync(join(seed, "a.txt"), "a\n");
+  gsh(seed, "add", ".");
+  gsh(seed, "commit", "-q", "-m", "init");
+  gsh(seed, "push", "-q", origin, "main");
+  const human = join(root, "repositories", "web");
+  mkdirSync(join(root, "repositories"));
+  gsh(root, "clone", "-q", origin, human);
+  const legacy = join(root, ".worktrees", "web", "agent__old__try-1");
+  mkdirSync(join(root, ".worktrees", "web"), { recursive: true });
+  gsh(human, "worktree", "add", "-q", "-b", "agent/old/try-1", legacy);
+  const raw = parse(readFileSync("agentflow.yml", "utf8")) as Record<string, any>;
+  raw.repositories = [{ name: "web", remote: "git@github.com:me/web.git", stack: "web" }];
+
+  const dir = await workRepo(root, validateConfig(raw), validateConfig(raw).repositories[0]!);
+  assert.equal(dir, join(root, ".worktrees", "_mirror", "web"));
+  assert.equal(existsSync(legacy), false);
+  assert.equal(gsh(human, "worktree", "list").split("\n").length, 1);
+  assert.equal(gsh(dir, "remote", "get-url", "origin"), origin);
+  assert.ok(gsh(dir, "rev-parse", "origin/main"));
+});
+
+function gsh(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).toString().trim();
+}
