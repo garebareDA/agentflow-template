@@ -10,13 +10,15 @@
   "bin": {
     "agentflow": "dist/taskdb/cli/index.js",
     "agentflow-admin": "dist/taskdb/admin-cli/index.js",
-    "agentflow-watch": "dist/watcher/src/index.js"
+    "agentflow-watch": "dist/watcher/src/index.js",
+    "agentflow-mcp": "dist/taskdb/mcp/server.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/test/*.test.js",
-    "watch": "node dist/watcher/src/index.js"
+    "watch": "node dist/watcher/src/index.js",
+    "mcp": "node dist/taskdb/mcp/server.js"
   },
   "dependencies": {
     "pg": "8.23.1",
