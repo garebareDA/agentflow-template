@@ -52,6 +52,19 @@ test("remote のないリポジトリは手元だけで回す。GitHub 以外の
   assert.throws(() => validateConfig(c), /remote は GitHub/);
 });
 
+test("notify.digest を確かめる", () => {
+  const off = base();
+  off.notify.digest = false;
+  assert.doesNotThrow(() => validateConfig(off));
+  const badHour = base();
+  badHour.notify.digest = { hour: 24 };
+  assert.throws(() => validateConfig(badHour), /hour/);
+  const localRepo = base();
+  localRepo.repositories = [{ name: "hello", stack: "web" }];
+  localRepo.notify.digest = { repo: "hello" };
+  assert.throws(() => validateConfig(localRepo), /GitHub のリポジトリ/);
+});
+
 const repoNames = (c: any) => { c.repositories = [{ name: "hello", stack: "web" }]; return c; };
 
 test("schedule と file_change のトリガーを確かめる", () => {

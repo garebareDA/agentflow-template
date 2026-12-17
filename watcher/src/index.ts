@@ -2,6 +2,7 @@
 // agentflow-watch: 定期的に GitHub と DB を見て、片付けと割り当てをする。
 //   - GitHub と同期する: 人のマージ、閉じた PR、人のレビュー、Issue、担当者（sync.ts）
 //   - 1日1回、許可した人以外のマージや直接の push がないか確かめる（audit.ts）
+//   - 1日1回、承認待ちをまとめて知らせる（digest.ts）
 //   - 期限切れのリースを外す、回数と金額の上限を超えたタスクを needs_human にする
 //   - 使い終わった worktree を片付ける（15）
 //   - 空きの数だけ、直し → レビュー → QA → 新しいタスクの順に取って動かす
@@ -17,6 +18,7 @@ import {
   expireStageLeases, runsToday, transition, type Task,
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
+import { dailyDigest } from "./digest.js";
 import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
 import { BrowserQa, browserQaSettings, browserTarget } from "./browser-qa.js";
 import { runQa, runReview } from "./stages.js";
@@ -101,6 +103,7 @@ export async function tick(d: Deps): Promise<void> {
   await step(d, "schedule のトリガー", () => syncSchedules(d));
   await step(d, "file_change のトリガー", () => syncFileChanges(d));
   await step(d, "毎日の確認", () => dailyAudit(d));
+  await step(d, "承認待ちのまとめ", () => dailyDigest(d));
 
   const expired = await expireLeases(db, ACTOR);
   if (expired.length) log(`リース切れで担当を外した: ${expired.join(", ")}`);

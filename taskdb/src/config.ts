@@ -86,7 +86,11 @@ export interface AgentflowConfig {
     max_cost_usd_per_task: number | null;
     daily_budget_usd: number | null;
   };
-  notify: { via: string[] };
+  notify: {
+    via: string[];
+    /** 承認待ちを1日1回まとめる。false で止める。hour は PC の時刻（既定 9）、repo は GitHub に出すときのリポジトリ */
+    digest?: false | { hour?: number; repo?: string };
+  };
   /** Linear を MCP 経由で読むときの Claude Code の設定（linear_issue トリガーを使うときだけ。書かなければ既定値） */
   linear?: {
     claude?: string;            // Claude Code のコマンド（既定 claude）
@@ -218,6 +222,18 @@ export function validateConfig(raw: unknown): AgentflowConfig {
     if (l.read_server !== undefined && l.read_server === l.write_server) problems.push("linear.read_server と write_server は別の MCP にする（読む方は読み取り専用）");
     if (l.timeout_seconds !== undefined && (typeof l.timeout_seconds !== "number" || l.timeout_seconds <= 0)) problems.push("linear.timeout_seconds は正の数");
     if (l.claude !== undefined && (typeof l.claude !== "string" || !l.claude)) problems.push("linear.claude は Claude Code のコマンド");
+  }
+  const dg = c.notify?.digest as unknown;
+  if (dg !== undefined && dg !== false) {
+    if (typeof dg !== "object" || dg === null) problems.push("notify.digest は false か、hour と repo を書いた形にする");
+    else {
+      const o = dg as Record<string, unknown>;
+      if (o.hour !== undefined && (!Number.isInteger(o.hour) || (o.hour as number) < 0 || (o.hour as number) > 23)) problems.push("notify.digest.hour は 0 から 23 の時");
+      if (o.repo !== undefined) {
+        const r = (c.repositories ?? []).find((x) => x.name === o.repo);
+        if (!r || !r.remote) problems.push("notify.digest.repo は、repositories にある GitHub のリポジトリの名前にする");
+      }
+    }
   }
   const ports = (c.repositories ?? []).filter((r) => r.qa?.mode === "browser").map((r) => r.qa!.port);
   if (new Set(ports).size !== ports.length) problems.push("qa.mode: browser のリポジトリは、別々のポートにする");

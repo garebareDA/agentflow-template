@@ -103,6 +103,9 @@ limits:                      # リトライとコストの上限（回数は既�
 
 notify:                      # 知らせ先。まずは GitHub の通知だけ（レビュアー指名と needs_human ラベル）
   via: [github]
+  digest:                    # 承認待ちを1日1回まとめる（false で止める）
+    hour: 9                  # この時（PC の時刻）を過ぎた最初の回に出す
+    # repo: my-web           # 書いたら、この GitHub のリポジトリの Issue にも毎日コメントする
 
 triggers:
   - type: task_created       # DB にタスクが入ったら（CLI や他のトリガーから）
