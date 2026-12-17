@@ -61,9 +61,9 @@ Claude Code をこのフォルダで開き `/setup` と打つと、この手順�
 - approved の前にマージすると、警告を残して needs_human にします。マージせずにブランチを消すと needs_human にします
 - スカッシュや cherry-pick でマージしたときは、`npm run af-admin -- task merged --task <id> --by <名前>` で記録します
 
-DB をこの版より前に作っていたら、足した列を入れます（新しく作るときは自動で入ります）。
+DB をこの版より前に作っていたら、`npm run local:up`（または `scripts/db-migrate.sh`）が足りないマイグレーションを入れます。新しく作るときは自動で入ります。入れた記録（`schema_migrations`）がない前の版の DB は、一度だけ入れてある番号を書きます。
 ```bash
-docker compose exec -T db psql -U postgres -d agentflow < taskdb/migrations/005_local.sql
+scripts/db-migrate.sh --baseline 006   # 006 まで入れてあるとき
 ```
 
 ### Nix で道具をそろえる
@@ -130,10 +130,38 @@ Linear は公式の Linear MCP 経由で読み書きします。API キーは要
 - 状態を動かすときとコメントするときは、watcher が決めたチケットの番号、状態の名前、定型の文だけを渡し、`linear.write_tools` の道具だけを使わせます（既定は `list_issue_statuses`、`update_issue`、`create_comment`）。Linear の MCP の道具の名前が変わって書けなくなったら、`/mcp` で道具の名前を見て `write_tools` を直します
 - 書けなかった操作は、次の回にもう一度します
 
-DB をこの版より前に作っていたら、足した表を入れます。
-```bash
-docker compose exec -T db psql -U postgres -d agentflow < taskdb/migrations/006_linear.sql
+DB をこの版より前に作っていたら、`scripts/db-migrate.sh` で足した表を入れます（「手元で動かす」の終わりを見る）。
+
+## 決まった時刻と、ファイルの変更でタスクを作る
+`agentflow.yml` の `triggers` に書くと、watcher がタスクを作ります。手元だけのリポジトリでも、GitHub のリポジトリでも使えます。
+
+- `schedule`: cron の時刻ごとにタスクを1つ作ります（`分 時 日 月 曜日`、PC の時刻）。定期の見直しや依存の更新に
+- `file_change`: リポジトリの main（`default_branch`、`branch` で変えられる）で、`paths` のファイルが変わったらタスクを1つ作ります。エージェントのブランチは見ず、人がマージして main が変わったときだけです
+
+```yaml
+triggers:
+  - type: schedule
+    name: weekly-deps
+    cron: "0 9 * * 1"
+    repo: hello
+    title: 依存パッケージの更新を確かめる
+    body: 古くなった依存を一覧にして、上げてよいものだけ上げる
+    criteria: [テストがすべて通る]
+  - type: file_change
+    name: product
+    repo: hello
+    paths: [docs/product.md]
+    title: docs/product.md の変更に合わせて、残りのタスクと README を見直す
+    criteria: [README の説明が docs/product.md と食い違っていない]
 ```
+
+決まり:
+- 題、説明、受け入れ条件は設定に書きます。条件があれば ready、なければ needs_human にします
+- 書く役には、`body` と、`file_change` なら変わったファイルの一覧を材料として渡します。コミットの文は渡しません（エージェントが書いたものもあるため）
+- 最初の1回は今の時刻か main の先頭を覚えるだけです。PC が止まっていた間の時刻は、まとめて1つだけ作ります
+- 前に作ったタスクが終わっていなければ、新しく作りません（`skip_if_open: false` で毎回作る）
+- 1時間に作るタスクの数は `trigger_policy.max_tasks_per_hour` までです。超えた分は次の回に作ります
+- `file_change` で、エージェントが変えるファイルを見ると、マージのたびにタスクが生まれ続けます。人が書くファイル（`docs/product.md` など）に絞ってください
 
 ## Web アプリの QA を Chrome で確かめる
 Web アプリのリポジトリは、コンテナの QA が通った後に、PC の Chrome でも画面を操作して受け入れ条件を確かめられます（Claude in Chrome）。リポジトリごとに `qa.mode: browser` を書いたものだけです。
@@ -215,13 +243,13 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `taskdb/migrations/` | スキーマ、状態の遷移、権限の分離、DB 側のチェック |
 | `taskdb/cli/`、`taskdb/admin-cli/` | エージェント用と人用の CLI |
 | `taskdb/mcp/` | タスクとメモリを扱う MCP サーバー（agent ロールだけ） |
-| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub と Linear との同期、毎日の確認（マージのコードはない） |
+| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub と Linear との同期、schedule と file_change のトリガー、毎日の確認（マージのコードはない） |
 | `runner/` | エージェントのコンテナと、外への出口（Claude の API だけ通す） |
 | `.claude/` | planner、builder、reviewer、qa、release、test-writer の定義、禁止コマンド、タスク分けのスキル |
 | `.claude/skills/setup/` | 人が手元で準備するときの `/setup` スキル |
 | `flake.nix`、`.envrc` | Nix の開発シェルと、watcher と CLI のビルド |
 | `stacks/` | Web と Unity 用の ci.yml、release.yml、AGENTS.md への追記、product.md のひな形 |
-| `scripts/` | 手元で動かす準備（`local-env.sh`、`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、バックアップ、DB の試験 |
+| `scripts/` | 手元で動かす準備（`local-env.sh`、`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、マイグレーション（`db-migrate.sh`）、バックアップ、DB の試験 |
 
 ## まだ作っていないもの
 - Linear のコメントを、指摘として改善ループに取り込む（今は GitHub の PR のレビューだけ）
@@ -230,6 +258,5 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 - 手元だけのときの CI（今は qa がコンテナの中でテストを動かす）と、コンテナの中での依存パッケージの取得
 - GitHub と一緒に使うときも、手元と同じように写しから worktree を作る（今は repositories/<名前> の .git をコンテナに渡す。config と hooks は読み取り専用）
 - 承認待ちを1日1回まとめて知らせる仕組み（今は `agentflow-admin queue` で見る）
-- `schedule` と `file_change` のトリガー
 - release.yml の承認チェック
 - メモリのベクトル検索（今は全文検索）
