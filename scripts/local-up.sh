@@ -19,7 +19,7 @@ node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)
 command -v git >/dev/null || fail "git がない"
 
 say ".env を確かめる"
-[ -f .env ] || fail ".env がない。cp .env.example .env して、パスワードと Claude の認証を書く"
+[ -f .env ] || fail ".env がない。scripts/local-env.sh で作り、Claude の認証を書く"
 set -a
 # shellcheck disable=SC1091
 . ./.env
@@ -28,7 +28,7 @@ for v in POSTGRES_PASSWORD AGENT_DB_PASSWORD HUMAN_DB_PASSWORD AGENT_DATABASE_UR
   [ -n "${!v:-}" ] || fail ".env に $v を書く"
 done
 for v in POSTGRES_PASSWORD AGENT_DB_PASSWORD HUMAN_DB_PASSWORD; do
-  [ "${!v}" != "change-me" ] || fail ".env の $v を change-me から変える（URL の中のパスワードも同じ値に）"
+  [ "${!v}" != "change-me" ] || fail ".env の $v が change-me のまま（scripts/local-env.sh で埋まる）"
 done
 [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ] \
   || fail ".env に CLAUDE_CODE_OAUTH_TOKEN（claude setup-token で作る）か ANTHROPIC_API_KEY を書く"

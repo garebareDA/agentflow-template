@@ -11,3 +11,8 @@ node_modules/
 dist/
 .worktrees/
 *.log
+
+# Nix
+.direnv/
+result
+result-*
