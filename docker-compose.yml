@@ -1,0 +1,37 @@
+# ローカルで動かすための構成。秘密は .env から読む。
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: agentflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env に POSTGRES_PASSWORD を書く}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?}
+      HUMAN_DB_PASSWORD: ${HUMAN_DB_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./taskdb/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+      - ./taskdb/migrations/002_rules.sql:/docker-entrypoint-initdb.d/002_rules.sql:ro
+      - ./scripts/db-init.sh:/docker-entrypoint-initdb.d/900_users.sh:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "agentflow"]
+      interval: 5s
+      retries: 10
+
+  watcher:
+    build:
+      context: .
+      dockerfile: watcher/Dockerfile
+    environment:
+      # watcher はエージェントの権限だけを持つ。HUMAN_DATABASE_URL は渡さない
+      AGENT_DATABASE_URL: postgres://af_agent:${AGENT_DB_PASSWORD}@db:5432/agentflow
+    volumes:
+      - ./agentflow.yml:/app/agentflow.yml:ro
+      - ./repositories:/app/repositories
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

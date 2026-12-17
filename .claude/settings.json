@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git push origin main*)",
+      "Bash(git push * main*)",
+      "Bash(git push --force*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh api *merge*)",
+      "Bash(gh workflow run release*)",
+      "Bash(npm install*)",
+      "Bash(npm i *)",
+      "Bash(npm update*)",
+      "Bash(npx *)",
+      "Bash(pnpm add*)",
+      "Bash(yarn add*)",
+      "Bash(pip install*)",
+      "Bash(agentflow-admin*)",
+      "Bash(*HUMAN_DATABASE_URL*)",
+      "Read(.env)",
+      "Read(.env.*)",
+      "Edit(AGENTS.md)",
+      "Edit(agentflow.yml)",
+      "Edit(.claude/**)",
+      "Edit(.github/workflows/**)",
+      "Edit(taskdb/migrations/**)",
+      "Edit(tests/acceptance/**)",
+      "Edit(docs/product.md)"
+    ]
+  }
+}

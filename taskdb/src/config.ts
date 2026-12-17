@@ -1,0 +1,152 @@
+// agentflow.yml を読み、値を確かめる。
+// マージだけは設定で変えられない（merge.by は human しか受け付けない）。
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
+
+export type ExecMode = "local" | "cloud";
+
+export interface RepoConfig {
+  name: string;
+  remote: string;
+  stack: string;
+  watch?: boolean;
+}
+
+export interface AgentflowConfig {
+  repositories: RepoConfig[];
+  claim: {
+    enabled: boolean;
+    lease_minutes: number;
+    heartbeat_minutes: number;
+    max_parallel_tasks: number;
+    humans: { sync_github_assignees: boolean; stale_days: number };
+  };
+  acceptance: {
+    required: boolean;
+    formats: string[];
+    keep_original: boolean;
+    vague_needs_human: boolean;
+    agent_added_required: boolean;
+    tests_must_fail_on_main: boolean;
+  };
+  qa: { enabled: boolean; checks: string[]; e2e: boolean };
+  review: { separate_reviewer: boolean; min_approvals: number; reviewer_model: string };
+  improve: { enabled: boolean; max_rounds: number; fix: string[]; refactor_scope: string };
+  review_response: {
+    enabled: boolean;
+    allowed_reviewers: string[];
+    max_rounds_per_pr: number;
+    reply_on_github: boolean;
+    resolve_threads: boolean;
+  };
+  merge: { by: "human"; notify_when: string; max_diff_lines: number; audit_bot_merges: string };
+  protected_paths: string[];
+  dependencies: { require_human: boolean; install_scripts: boolean; files: string[] };
+  database: { agent_role: string; human_role: string };
+  memory: {
+    enabled: boolean;
+    require_approval: boolean;
+    global_requires_human: boolean;
+    external_source_auto_activate: boolean;
+    scopes: string[];
+    search: "fulltext" | "semantic";
+    max_tokens_per_task: number;
+    expire_days: number | null;
+  };
+  gates: Record<string, string>;
+  approvals: { digest: string; human_required: string[] };
+  limits: {
+    enabled: boolean;
+    max_attempts: number;
+    max_runs_per_task: number;
+    daily_max_runs: number;
+    max_cost_usd_per_task: number | null;
+    daily_budget_usd: number | null;
+  };
+  notify: { via: string[] };
+  triggers: Array<{ type: string; [k: string]: unknown }>;
+  trigger_policy: {
+    allowed_actors: string[];
+    ignore_actors: string[];
+    max_task_depth: number;
+    max_tasks_per_hour: number;
+  };
+  execution: {
+    default: ExecMode;
+    repos: Record<string, ExecMode>;
+    cloud: {
+      environment: string;
+      network: string;
+      require_branch_protection: boolean;
+      allow_bundle_upload: boolean;
+      auto_fix: boolean;
+      max_parallel_sessions: number;
+      max_session_minutes: number;
+    };
+    local: { network: string; runner: "dry-run" | "docker" };
+  };
+  watcher: { poll_seconds: number; bot_logins: string[] };
+}
+
+export class ConfigError extends Error {}
+
+const TRIGGER_TYPES = new Set([
+  "task_created",
+  "github_issue",
+  "issue_comment",
+  "pr_review",
+  "file_change",
+  "schedule",
+]);
+
+/** 設定の中身を確かめる。問題があれば ConfigError を投げる。 */
+export function validateConfig(raw: unknown): AgentflowConfig {
+  if (typeof raw !== "object" || raw === null) throw new ConfigError("agentflow.yml が空か、形が違う");
+  const c = raw as AgentflowConfig;
+  const problems: string[] = [];
+
+  if (c.merge?.by !== "human") problems.push("merge.by は human しか受け付けない（エージェントはマージしない）");
+  if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
+  for (const r of c.repositories ?? []) {
+    if (!r.name || !/^[a-z0-9][a-z0-9._-]*$/i.test(r.name)) problems.push(`repositories の name が不正: ${r.name}`);
+    if (!r.remote) problems.push(`repositories.${r.name} に remote がない`);
+  }
+  for (const t of c.triggers ?? []) {
+    if (!TRIGGER_TYPES.has(t.type)) problems.push(`知らないトリガー: ${t.type}`);
+  }
+  if ((c.trigger_policy?.allowed_actors ?? []).length === 0) {
+    problems.push("trigger_policy.allowed_actors に自分の GitHub ID を入れる");
+  }
+  for (const p of ["agentflow.yml", "AGENTS.md", ".claude/", "tests/acceptance/", "taskdb/migrations/", ".github/workflows/"]) {
+    if (!(c.protected_paths ?? []).includes(p)) problems.push(`protected_paths に ${p} が要る`);
+  }
+  if (c.dependencies?.install_scripts !== false) problems.push("dependencies.install_scripts は false にする");
+  if (c.limits?.enabled && (c.limits.max_attempts ?? 0) < 1) problems.push("limits.max_attempts は 1 以上");
+  if (c.claim && c.claim.heartbeat_minutes >= c.claim.lease_minutes) {
+    problems.push("claim.heartbeat_minutes は lease_minutes より短くする");
+  }
+  const modes = new Set(["local", "cloud"]);
+  if (c.execution && !modes.has(c.execution.default)) problems.push("execution.default は local か cloud");
+  for (const [repo, mode] of Object.entries(c.execution?.repos ?? {})) {
+    if (!modes.has(mode)) problems.push(`execution.repos.${repo} は local か cloud`);
+  }
+  if (c.execution?.cloud?.network === "full") problems.push("execution.cloud.network を full にしない");
+  if (c.execution?.cloud?.auto_fix) problems.push("execution.cloud.auto_fix は使わない（返信があなたの名前で付く）");
+  if ((c.approvals?.human_required ?? []).includes("merge")) {
+    // マージは承認の種類ではなく、常に人がする
+    problems.push("approvals.human_required に merge は入れない（マージは常に人がする）");
+  }
+
+  if (problems.length > 0) throw new ConfigError(problems.map((p) => `- ${p}`).join("\n"));
+  return c;
+}
+
+export function loadConfig(path = process.env.AGENTFLOW_CONFIG ?? "agentflow.yml"): AgentflowConfig {
+  const text = readFileSync(path, "utf8");
+  return validateConfig(parse(text));
+}
+
+/** タスクの作業場所を決める。タスクの指定、リポジトリの指定、既定値の順。 */
+export function execModeFor(cfg: AgentflowConfig, repo: string, requested?: ExecMode | null): ExecMode {
+  return requested ?? cfg.execution.repos[repo] ?? cfg.execution.default;
+}

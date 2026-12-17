@@ -1,0 +1,30 @@
+{
+  "name": "agentflow-template",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI エージェントが開発を回し、人がマージするための個人用テンプレート",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "agentflow": "dist/taskdb/cli/index.js",
+    "agentflow-admin": "dist/taskdb/admin-cli/index.js",
+    "agentflow-watch": "dist/watcher/src/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "watch": "node dist/watcher/src/index.js"
+  },
+  "dependencies": {
+    "pg": "8.23.1",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "typescript": "5.9.3"
+  }
+}
