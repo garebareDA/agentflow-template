@@ -86,6 +86,13 @@ export interface AgentflowConfig {
     external_source_auto_activate: boolean;
     scopes: string[];
     search: "fulltext" | "semantic";
+    /** search: semantic のときの埋め込み（embedding.ts） */
+    embedding?: {
+      provider: "ollama" | "openai";
+      url: string;
+      model: string;
+      api_key_env?: string;   // openai のとき、キーを入れた環境変数の名前（値は .env に書く）
+    };
     max_tokens_per_task: number;
     expire_days: number | null;
   };
@@ -181,6 +188,7 @@ export function validateConfig(raw: unknown): AgentflowConfig {
       (c.planner.enabled !== undefined && typeof c.planner.enabled !== "boolean"))) {
     problems.push("planner.enabled は true か false");
   }
+  problems.push(...memorySearchProblems(c.memory));
   if (c.merge?.by !== "human") problems.push("merge.by は human しか受け付けない（エージェントはマージしない）");
   if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
   for (const r of c.repositories ?? []) {
@@ -314,6 +322,22 @@ export function validateConfig(raw: unknown): AgentflowConfig {
 export function loadConfig(path = process.env.AGENTFLOW_CONFIG ?? "agentflow.yml"): AgentflowConfig {
   const text = readFileSync(path, "utf8");
   return validateConfig(parse(text));
+}
+
+function memorySearchProblems(m: AgentflowConfig["memory"] | undefined): string[] {
+  const out: string[] = [];
+  if (!m) return out;
+  if (!["fulltext", "semantic"].includes(m.search)) out.push("memory.search は fulltext か semantic");
+  const e = m.embedding as Record<string, unknown> | undefined | null;
+  if (m.search === "semantic" && !e) out.push("memory.search を semantic にするときは memory.embedding を書く");
+  if (e === undefined || e === null) return out;
+  if (!["ollama", "openai"].includes(e.provider as string)) out.push("memory.embedding.provider は ollama か openai");
+  if (typeof e.url !== "string" || !/^https?:\/\/[^\s]+$/.test(e.url)) out.push("memory.embedding.url は http か https の URL");
+  if (typeof e.model !== "string" || !/^[A-Za-z0-9._:/-]{1,200}$/.test(e.model)) out.push("memory.embedding.model はモデルの名前");
+  if (e.api_key_env !== undefined && (typeof e.api_key_env !== "string" || !/^[A-Z_][A-Z0-9_]*$/.test(e.api_key_env))) {
+    out.push("memory.embedding.api_key_env は環境変数の名前（キーの値は書かない）");
+  }
+  return out;
 }
 
 function ciProblems(r: RepoConfig): string[] {

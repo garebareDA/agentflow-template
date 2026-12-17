@@ -4,6 +4,7 @@
 import { loadConfig } from "../src/config.js";
 import { pool } from "../src/db.js";
 import { addMemory, approveMemory, searchMemories } from "../src/memory.js";
+import { makeEmbedder, queryEmbedding } from "../src/embedding.js";
 import { claimNext, createTask, criterionKind, heartbeat, listTasks, transition, type Status } from "../src/tasks.js";
 import { args, need, print } from "../src/args.js";
 
@@ -61,9 +62,13 @@ async function main(): Promise<void> {
       if (to === "merged" || to === "released") throw new Error("merged と released は人の操作を watcher が記録するときだけ");
       print(await transition(db, need(a, "id"), Number(need(a, "version")), to, need(a, "as"), a.str("note")));
     } else if (group === "mem" && cmd === "search") {
+      const query = a.str("query");
+      const embedding = query
+        ? await queryEmbedding(makeEmbedder(cfg), query, (s) => process.stderr.write(`${s}\n`))
+        : undefined;
       print(await searchMemories(db, {
-        query: a.str("query"), scopes: a.list("scope"), limit: a.num("limit") ?? 20, taskId: a.str("task"),
-        agent: a.str("as"),
+        query, scopes: a.list("scope"), limit: a.num("limit") ?? 20, taskId: a.str("task"),
+        agent: a.str("as"), embedding,
       }));
     } else if (group === "mem" && cmd === "add") {
       print(await addMemory(db, {
