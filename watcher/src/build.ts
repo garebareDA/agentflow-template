@@ -15,6 +15,7 @@ import type { GitHub } from "./github.js";
 import type { LinearSource } from "./linear.js";
 import { checkChanges, guardProblems } from "./guard.js";
 import { buildPrompt } from "./prompt.js";
+import { takeProposals } from "./proposals.js";
 import type { BrowserQa } from "./browser-qa.js";
 import type { Runner, RunResult } from "./runner.js";
 
@@ -139,6 +140,9 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
   const j = judgeRun(result);
   await finishRun(db, runId, j.next, result.costUsd, result.report?.summary ?? null, `agentflow-${task.id}-${runId}`);
   if (j.next === "stop") return log(`${task.id}: ${j.note}`);
+  // メモリとタスクの提案は、結果がどうであれ proposed で受け取る（使うのは承認の後）
+  await takeProposals({ db, cfg, log }, task, "builder", result.report).catch((e) =>
+    log(`${task.id}: 提案を受け取れない（${e instanceof Error ? e.message : e}）`));
   if (j.next === "retry") {
     // 直しの実行は同じ PR でやり直す。新しい試行は ready からブランチを作り直す
     if (isFix) await setFields(db, task.id, version, { assignee: null, assignee_type: null });

@@ -29,7 +29,14 @@ export interface AgentReport {
   items?: Array<{ body: string; file?: string; line?: number }>;
   passed?: number[];
   failed?: Array<{ idx: number; reason: string }>;
+  // コンテナからは DB に触れないので、メモリとタスクの提案は結果に書いてもらい、watcher が proposed で入れる
+  memories?: Array<{ kind: "decision" | "convention" | "lesson" | "fact"; scope: "task" | "repo" | "stack"; body: string }>;
+  tasks?: Array<{ title: string; criteria: string[]; why: string }>;
+  memory_rejects?: string[];   // reviewer: このタスクで提案されたメモリのうち、入れないもの
 }
+
+const MEMORY_KINDS = ["decision", "convention", "lesson", "fact"];
+const MEMORY_SCOPES = ["task", "repo", "stack"];
 
 export interface RunResult {
   exitCode: number | null;
@@ -148,6 +155,24 @@ export function readReport(outDir: string): AgentReport | null {
       passed: Array.isArray(r.passed) ? r.passed.filter((n) => Number.isInteger(n)) : undefined,
       failed: Array.isArray(r.failed)
         ? r.failed.filter((f) => Number.isInteger(f?.idx)).map((f) => ({ idx: f.idx, reason: cut(f.reason, 1000) }))
+        : undefined,
+      memories: Array.isArray(r.memories)
+        ? r.memories
+            .filter((m) => MEMORY_KINDS.includes(m?.kind) && MEMORY_SCOPES.includes(m?.scope) && typeof m.body === "string" && m.body.trim())
+            .slice(0, 5).map((m) => ({ kind: m.kind, scope: m.scope, body: cut(m.body, 1000) }))
+        : undefined,
+      tasks: Array.isArray(r.tasks)
+        ? r.tasks
+            .filter((t) => typeof t?.title === "string" && t.title.trim() && Array.isArray(t.criteria))
+            .slice(0, 5).map((t) => ({
+              title: cut(t.title, 200),
+              criteria: t.criteria.filter((c): c is string => typeof c === "string" && c.trim() !== "").slice(0, 10).map((c) => cut(c, 500)),
+              why: cut(t.why, 1000),
+            }))
+            .filter((t) => t.criteria.length > 0)
+        : undefined,
+      memory_rejects: Array.isArray(r.memory_rejects)
+        ? r.memory_rejects.filter((x): x is string => typeof x === "string").slice(0, 20).map((x) => x.slice(0, 100))
         : undefined,
     };
   } catch {

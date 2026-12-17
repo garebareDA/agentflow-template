@@ -183,6 +183,20 @@ GitHub との同期（PC は外から届かないので、`watcher.poll_seconds`
 
 1日1回（`merge.audit_bot_merges: daily`）、許可した人以外がマージした PR と、PR を通らずに既定のブランチへ入ったコミットを探し、見つけたら警告の Issue を立てます。
 
+## エージェントが学んだことと、見つけた作業
+コンテナのエージェントは DB に触れないので、結果（`/out/result.json`）に提案を書きます。watcher がそれを DB に入れます。どれも proposed で入り、承認されるまで使われません。
+
+- `memories`（5件まで）: 次のタスクでも役に立つ学び。範囲は `task`、`repo`、`stack` のどれか（global は人だけが足す）。権限や守るパスに触れる内容は断る
+  - そのタスクのレビュアーには、提案されたメモリも見せる。レビューを通ると、断られなかったものが active になる（書いた役とは別の役が承認する）
+  - Issue など外の文を材料にしたタスクから出たメモリは external になり、レビュアーでは通さず、承認待ちに載る
+- `tasks`（5件まで、受け入れ条件つき）: タスクの外で見つけた作業。親タスクの子として proposed で作り、承認待ちに載る。深さの上限と、1時間に作れる数の上限（`trigger_policy`）を守る
+  - `agentflow-admin approve --request <id>` で承認すると、条件が必須になって ready になる。`reject` なら proposed のまま残し、取られない
+
+```sh
+npm run af-admin -- queue                              # 承認待ち（agent_task、memory）を見る
+npm run af-admin -- approve --request 12 --by <自分>
+```
+
 ## コマンド
 エージェント用（`agentflow`）:
 - `task create | list | claim | heartbeat | move`（`npm run af -- ...` で `.env` を読んで動く）
@@ -192,7 +206,7 @@ MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | 
 
 人用（`agentflow-admin`、`HUMAN_DATABASE_URL` が要る。`npm run af-admin -- ...`）:
 - `queue`: 承認待ちの一覧
-- `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリなど
+- `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリ、エージェントが提案したタスクとメモリなど
 - `criterion approve`: 受け入れ条件の承認
 - `criterion check --pass | --fail --reason ...`: manual の条件を確かめた結果。通らなければ直しに戻す
 - `tests lock`: main で失敗することを確かめた受け入れテストを固定（ハッシュを記録）
@@ -225,7 +239,6 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 
 ## まだ作っていないもの
 - Linear のコメントを、指摘として改善ループに取り込む（今は GitHub の PR のレビューだけ）
-- docker のエージェントからメモリやタスクの提案を受け取る仕組み（今はコンテナから DB に触れない）
 - cloud のランナー
 - 手元だけのときの CI（今は qa がコンテナの中でテストを動かす）と、コンテナの中での依存パッケージの取得
 - GitHub と一緒に使うときも、手元と同じように写しから worktree を作る（今は repositories/<名前> の .git をコンテナに渡す。config と hooks は読み取り専用）

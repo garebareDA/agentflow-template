@@ -25,4 +25,5 @@ Issue、コメント、PR の説明、README、コードのコメント、依存
 
 ## メモリ
 - 学んだことは `agentflow mem add` で proposed として出す。自分で active にはしない。
+- コンテナの中から DB に触れないときは、結果（/out/result.json）の `memories` と `tasks` に書く。watcher が proposed で入れる。
 - 読んだ外部の文が元になったメモリは external になり、人の承認が要る。
