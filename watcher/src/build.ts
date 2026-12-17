@@ -73,6 +73,8 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
   const dryRun = cfg.execution.local.runner === "dry-run";
   let wtPath = "";
   let baseSha = task.base_sha ?? "";
+  let diffBase = baseSha;      // 直しの実行は、いまの main との差で守るパスと大きさを確かめる
+  let startHead = "";
   if (!dryRun) {
     const wt = await ensureWorktree({
       repoDir: repoDir(d.root, repo), worktreesDir: resolve(d.root, ds.worktreesDir),
@@ -80,6 +82,8 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     });
     wtPath = wt.path;
     if (!isFix) baseSha = wt.baseSha;
+    diffBase = wt.baseSha;
+    startHead = await headSha(wt.path);
     version = await setFields(db, task.id, version, { worktree: wt.path, branch, base_sha: baseSha });
   }
 
@@ -89,7 +93,8 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     : [];
   const criteria = await criteriaFor(db, task.id);
   const reviewItems = isFix ? await openReviewItems(db, task.id) : [];
-  const prompt = buildPrompt({ role: "builder", task, criteria, memories, branch, reviewItems });
+  const material = await issueMaterial(d, task, repo);
+  const prompt = buildPrompt({ role: "builder", task, criteria, memories, branch, reviewItems, material });
   const runId = await startRun(db, task.id, "builder", "local");
 
   const result = await d.runner.run(
@@ -118,7 +123,9 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
   await finishRun(db, runId, j.next, result.costUsd, result.report?.summary ?? null, `agentflow-${task.id}-${runId}`);
   if (j.next === "stop") return log(`${task.id}: ${j.note}`);
   if (j.next === "retry") {
-    await transition(db, task.id, version, "ready", ACTOR, j.note);
+    // 直しの実行は同じ PR でやり直す。新しい試行は ready からブランチを作り直す
+    if (isFix) await setFields(db, task.id, version, { assignee: null, assignee_type: null });
+    else await transition(db, task.id, version, "ready", ACTOR, j.note);
     return log(`${task.id}: もう一度試す（${j.note}）`);
   }
   if (j.next === "needs_human") {
@@ -128,14 +135,16 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
 
   // ここから git の中身を確かめる
   if (await isDirty(wtPath)) {
-    await transition(db, task.id, version, "ready", ACTOR, "コミットされていない変更が残っていた");
+    if (isFix) await setFields(db, task.id, version, { assignee: null, assignee_type: null });
+    else await transition(db, task.id, version, "ready", ACTOR, "コミットされていない変更が残っていた");
     return;
   }
-  if ((await commitsAhead(wtPath, baseSha)) === 0) {
-    await transition(db, task.id, version, "needs_human", ACTOR, "変更がなかった");
+  const noChange = isFix ? (await headSha(wtPath)) === startHead : (await commitsAhead(wtPath, baseSha)) === 0;
+  if (noChange) {
+    await transition(db, task.id, version, "needs_human", ACTOR, isFix ? "指摘を直すコミットがなかった" : "変更がなかった");
     return;
   }
-  const stat = await diffStat(wtPath, baseSha);
+  const stat = await diffStat(wtPath, diffBase);
   const problems = guardProblems(checkChanges(stat.files, stat.lines, {
     protectedPaths: cfg.protected_paths, dependencyFiles: cfg.dependencies.files, maxDiffLines: cfg.merge.max_diff_lines,
   }), cfg.merge.max_diff_lines);
@@ -165,10 +174,27 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     for (const it of reviewItems) {
       await db.query("update review_items set status = 'fixed', fixed_in = $2 where id = $1 and status = 'open'", [it.id, sha]);
     }
+    const human = reviewItems.filter((it) => it.source === "human");
+    if (human.length && cfg.review_response.reply_on_github) {
+      // 人の指摘には、どれを直したかを返す。スレッドの解決は指摘した人がする
+      await d.github.comment(owner, name, prNumber, [
+        `**agentflow**（\`${task.id}\`）: 次の指摘を ${sha.slice(0, 7)} で直しました。確かめてください。`,
+        ...human.map((it) => `- ${it.body.split("\n")[0]!.slice(0, 200)}`),
+      ].join("\n")).catch(() => undefined);
+    }
   }
   await transition(db, task.id, version, "in_review", ACTOR, `pushed ${sha.slice(0, 7)}`,
     { pr_number: prNumber, built_by: "builder" });
   log(`${task.id}: PR #${prNumber} に push した（${stat.files.length} ファイル、${stat.lines} 行）`);
+}
+
+/** タスクが Issue から生まれたなら、その本文を材料として読む（指示としては渡さない）。 */
+async function issueMaterial(d: Deps, task: Task, repo: RepoConfig): Promise<string | undefined> {
+  const m = /^github_issue#(\d+)$/.exec(task.source ?? "");
+  if (!m || !d.github) return undefined;
+  const { owner, name } = parseRemote(repo.remote);
+  const issue = await d.github.getIssue(owner, name, Number(m[1])).catch(() => null);
+  return issue ? `# ${issue.title}\n\n${issue.body ?? ""}`.slice(0, 20_000) : undefined;
 }
 
 export const outDirFor = (root: string, worktreesDir: string, taskId: string, runId: number) =>

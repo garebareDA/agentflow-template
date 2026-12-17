@@ -20,4 +20,4 @@ PGPASSWORD=human-test psql -q -U af_human -d "$DB" -f test/db_human.sql
 # DB を使う node の試験（watcher の流れ）
 npm run build --silent
 TEST_AGENT_DATABASE_URL="postgres://af_agent:agent-test@/$DB?host=${PGHOST:-localhost}&port=${PGPORT:-5432}" \
-  node --test dist/test/*.int.test.js
+  node --test --test-concurrency=1 dist/test/*.int.test.js

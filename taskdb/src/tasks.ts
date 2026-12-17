@@ -37,6 +37,9 @@ export interface Task {
   built_by: string | null;
   branch: string | null;
   base_sha: string | null;
+  qa_sha: string | null;
+  waiting_human: boolean;
+  merged_by: string | null;
   version: number;
 }
 
@@ -61,8 +64,13 @@ export interface NewTask {
 type Q = pg.Pool | pg.PoolClient;
 
 /** watcher が書き換える列。状態は transition で変える。 */
-export type TaskField = "pr_number" | "built_by" | "worktree" | "cloud_session" | "branch" | "base_sha" | "improve_round";
-const TASK_FIELDS = new Set<string>(["pr_number", "built_by", "worktree", "cloud_session", "branch", "base_sha", "improve_round"]);
+export type TaskField =
+  | "pr_number" | "built_by" | "worktree" | "cloud_session" | "branch" | "base_sha" | "improve_round"
+  | "qa_sha" | "waiting_human" | "merged_by" | "assignee" | "assignee_type";
+const TASK_FIELDS = new Set<string>([
+  "pr_number", "built_by", "worktree", "cloud_session", "branch", "base_sha", "improve_round",
+  "qa_sha", "waiting_human", "merged_by", "assignee", "assignee_type",
+]);
 
 /** 状態を変えずに列を書く。version が合うときだけ。新しい version を返す。 */
 export async function setFields(db: Q, taskId: string, version: number, fields: Partial<Pick<Task, TaskField>>): Promise<number> {
@@ -150,7 +158,7 @@ export async function claimNext(db: Q, agent: string, leaseMinutes: number, repo
 export async function heartbeat(db: Q, taskId: string, version: number, agent: string, leaseMinutes: number): Promise<number | null> {
   const r = await db.query<{ version: number }>(
     `update tasks set lease_until = now() + make_interval(mins => $4)
-      where id = $1 and version = $2 and assignee = $3 and status = 'in_progress'
+      where id = $1 and version = $2 and assignee = $3 and status in ('in_progress', 'in_review', 'qa')
       returning version`,
     [taskId, version, agent, leaseMinutes],
   );
@@ -172,7 +180,8 @@ export async function transition(
     vals.push(v);
     sets.push(`${k} = $${vals.length}`);
   }
-  if (to === "ready") sets.push("assignee = null, assignee_type = null, lease_until = null");
+  // 段階が変わったら担当とリースを外す。次の段階の役が改めて取る
+  if (!("assignee" in extra)) sets.push("assignee = null, assignee_type = null, lease_until = null");
   const r = await db.query<Task>(
     `update tasks set ${sets.join(", ")} where id = $1 and version = $2 returning *`,
     vals,
@@ -182,12 +191,61 @@ export async function transition(
   return r.rows[0]!;
 }
 
+/**
+ * レビューや QA の段階のタスクを1つ取る。状態は変えず、担当とリースだけ付ける。
+ * 人の確認待ち（waiting_human）は取らない。
+ */
+export async function claimStage(db: Q, status: "in_review" | "qa", role: string, leaseMinutes: number): Promise<Task | null> {
+  const r = await db.query<Task>(
+    `update tasks set assignee = $2, assignee_type = 'agent', lease_until = now() + make_interval(mins => $3)
+      where id = (select id from tasks
+                   where status = $1 and assignee is null and not waiting_human and pr_number is not null
+                   order by priority, due_on nulls last, updated_at
+                   limit 1 for update skip locked)
+      returning *`,
+    [status, role, leaseMinutes],
+  );
+  return r.rows[0] ?? null;
+}
+
+/** 指摘を直す実行のために、レビューから戻ってきたタスクを取る。試行回数は増やさない。 */
+export async function claimFix(db: Q, leaseMinutes: number): Promise<Task | null> {
+  const r = await db.query<Task>(
+    `update tasks set assignee = 'builder', assignee_type = 'agent',
+            lease_until = now() + make_interval(mins => $1), runs = runs + 1
+      where id = (select id from tasks
+                   where status = 'in_progress' and assignee is null and pr_number is not null
+                   order by priority, due_on nulls last, updated_at
+                   limit 1 for update skip locked)
+      returning *`,
+    [leaseMinutes],
+  );
+  const t = r.rows[0] ?? null;
+  if (t) await logEvent(db, t.id, "builder", "in_progress", "in_progress", `fix round ${t.improve_round}`);
+  return t;
+}
+
+/** いまエージェントが動かしている数（どの段階でも）。 */
+export async function busyAgents(db: Q): Promise<number> {
+  const r = await db.query<{ n: string }>(
+    "select count(*) as n from tasks where assignee_type = 'agent' and lease_until > now()");
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+/** レビューや QA の段階でリースが切れたものは、担当だけ外す。 */
+export async function expireStageLeases(db: Q): Promise<number> {
+  const r = await db.query(
+    `update tasks set assignee = null, assignee_type = null, lease_until = null
+      where status in ('in_review', 'qa', 'approved') and assignee_type = 'agent' and lease_until < now()`);
+  return r.rowCount ?? 0;
+}
+
 /** 期限が切れたエージェントのリースを ready に戻す。人の担当と cloud は戻さない（13、22）。 */
 export async function expireLeases(db: Q, actor: string): Promise<string[]> {
   const r = await db.query<{ id: string }>(
     `select id, version from tasks
       where status = 'in_progress' and assignee_type = 'agent'
-        and coalesce(exec_mode, 'local') = 'local' and lease_until < now()`,
+        and coalesce(exec_mode, 'local') = 'local' and lease_until < now() and pr_number is null`,
   );
   const out: string[] = [];
   for (const row of r.rows as Array<{ id: string; version: number }>) {
@@ -198,6 +256,12 @@ export async function expireLeases(db: Q, actor: string): Promise<string[]> {
       // ほかで更新されたものは飛ばす
     }
   }
+  // PR のある直しの実行は ready に戻さず、担当だけ外して同じ PR で直し直す
+  const fix = await db.query<{ id: string }>(
+    `update tasks set assignee = null, assignee_type = null, lease_until = null
+      where status = 'in_progress' and assignee_type = 'agent' and lease_until < now() and pr_number is not null
+      returning id`);
+  out.push(...fix.rows.map((x) => x.id));
   return out;
 }
 

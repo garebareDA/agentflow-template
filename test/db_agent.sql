@@ -22,4 +22,9 @@ insert into memories (id, scope, kind, body, created_by) values ('m_g', 'global'
 select pg_temp.expect_error($$select af_approve_memory('m_g', 'reviewer')$$, 'エージェントが global のメモリを承認');
 select pg_temp.expect_error($$insert into memories (id, scope, kind, body, created_by, status) values ('m_2', 'repo:web', 'fact', 'x', 'builder', 'active')$$, 'active で入れる');
 select pg_temp.expect_error($$update tasks set status = 'ready' where id = 't_a' and false; update tasks set status = 'in_review' where id = 't_a'; update tasks set status = 'qa' where id = 't_a'; update tasks set status = 'ready' where id = 't_a'$$, 'qa から ready');
+insert into acceptance_criteria (task_id, idx, kind, body, original_body) values ('t_a', 2, 'manual', '見た目が崩れていない', '見た目が崩れていない');
+select pg_temp.expect_error($$update acceptance_criteria set passed = true where task_id = 't_a' and idx = 2$$, 'エージェントが manual の条件に合格を付ける');
+update acceptance_criteria set passed = true, checked_by = 'qa' where task_id = 't_a' and idx = 0;
+insert into alerts (key, kind, body) values ('k1', 'bot_merge', 'x');
+select pg_temp.expect_error($$delete from alerts where key = 'k1'$$, 'エージェントが警告を消す');
 select 'agent checks passed' as result;

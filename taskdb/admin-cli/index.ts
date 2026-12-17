@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { loadConfig } from "../src/config.js";
 import { pool, withTx } from "../src/db.js";
+import { newId } from "../src/ids.js";
 import { approveMemory } from "../src/memory.js";
+import { logEvent } from "../src/tasks.js";
 import { args, need, print } from "../src/args.js";
 
 const HELP = `agentflow-admin <command>
@@ -17,6 +19,8 @@ const HELP = `agentflow-admin <command>
   approve --request <id> --by <GitHub ID>   承認待ちを1件承認する
   reject  --request <id> --by <GitHub ID>   承認待ちを1件断る
   criterion approve --task <id> --idx <n> --by <GitHub ID>   書き直しや追加の条件を必須にする
+  criterion check --task <id> --idx <n> --by <GitHub ID> (--pass | --fail --reason <理由>)
+                                            manual の条件を人が確かめた結果を付ける。通らなければ直しに戻す
   tests lock --task <id> --idx <n> --repo-dir <パス> --by <GitHub ID>
                                             受け入れテストのハッシュを固定する（実装前の main で失敗したものだけ、31）
   settings sync                             agentflow.yml を DB に同期する（人のコミットからだけ、10）
@@ -67,6 +71,34 @@ async function main(): Promise<void> {
           [task, String(idx), by]);
       });
       print({ approved: `${task}#${idx}` });
+    } else if (group === "criterion" && cmd === "check") {
+      const task = need(a, "task");
+      const idx = Number(need(a, "idx"));
+      const by = need(a, "by");
+      const pass = a.flags.pass === true;
+      if (pass === (a.flags.fail === true)) throw new Error("--pass か --fail のどちらか1つを付ける");
+      const reason = pass ? null : need(a, "reason");
+      await withTx(db, async (c) => {
+        const r = await c.query("update acceptance_criteria set passed = $3, checked_by = $4 where task_id = $1 and idx = $2 and kind = 'manual'",
+          [task, idx, pass, by]);
+        if ((r.rowCount ?? 0) === 0) throw new Error("その番号の manual の条件がない");
+        if (pass) {
+          await c.query("update tasks set waiting_human = false where id = $1", [task]);
+          return;
+        }
+        const t = await c.query<{ improve_round: number; status: string }>("select improve_round, status from tasks where id = $1 for update", [task]);
+        const cur = t.rows[0];
+        if (!cur) throw new Error(`タスク ${task} がない`);
+        await c.query("insert into review_items (id, task_id, round, source, author, body) values ($1, $2, $3, 'qa', $4, $5)",
+          [newId("ri"), task, cur.improve_round, by, `受け入れ条件 #${idx}（manual）が通らない: ${reason}`]);
+        if (cur.status === "qa") {
+          await c.query(
+            `update tasks set status = 'in_progress', waiting_human = false, qa_sha = null, improve_round = improve_round + 1,
+                    assignee = null, assignee_type = null, lease_until = null where id = $1`, [task]);
+          await logEvent(c, task, by, "qa", "in_progress", `manual #${idx} failed`);
+        }
+      });
+      print({ checked: `${task}#${idx}`, passed: pass });
     } else if (group === "tests" && cmd === "lock") {
       const task = need(a, "task");
       const idx = Number(need(a, "idx"));

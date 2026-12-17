@@ -1,17 +1,23 @@
 #!/usr/bin/env node
-// agentflow-watch: 定期的に DB を見て、片付けと割り当てをする。
-//   - 期限切れのリースを ready に戻す、回数と金額の上限を超えたタスクを needs_human にする
+// agentflow-watch: 定期的に GitHub と DB を見て、片付けと割り当てをする。
+//   - GitHub と同期する: 人のマージ、閉じた PR、人のレビュー、Issue、担当者（sync.ts）
+//   - 1日1回、許可した人以外のマージや直接の push がないか確かめる（audit.ts）
+//   - 期限切れのリースを外す、回数と金額の上限を超えたタスクを needs_human にする
 //   - 使い終わった worktree を片付ける（15）
-//   - 1日の実行回数と金額の上限を見て、ready のタスクを claim し、ビルダーを動かす
+//   - 空きの数だけ、直し → レビュー → QA → 新しいタスクの順に取って動かす
 // watcher はマージの処理を持たない（32）。
 import { resolve } from "node:path";
 import type pg from "pg";
 import { dockerSettings, execModeFor, loadConfig, type AgentflowConfig } from "../../taskdb/src/config.js";
 import { pool } from "../../taskdb/src/db.js";
 import {
-  claimNext, costForTask, costToday, enforceLimits, expireLeases, runsToday, transition, type Task,
+  busyAgents, claimFix, claimNext, claimStage, costForTask, costToday, enforceLimits, expireLeases,
+  expireStageLeases, runsToday, transition, type Task,
 } from "../../taskdb/src/tasks.js";
+import { dailyAudit } from "./audit.js";
 import { ACTOR, runBuilder, type Deps } from "./build.js";
+import { runQa, runReview } from "./stages.js";
+import { syncIssues, syncPrs } from "./sync.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
 import { DockerRunner, DryRunner, type Runner } from "./runner.js";
@@ -55,10 +61,38 @@ async function overBudget(d: Deps, task: Task): Promise<boolean> {
   return true;
 }
 
+async function step(d: Deps, what: string, fn: () => Promise<unknown>): Promise<void> {
+  try {
+    await fn();
+  } catch (e) {
+    d.log(`${what}: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+/** 次に動かす仕事を1つ取る。直し、レビュー、QA を新しいタスクより先にする（PR を早く閉じるため）。 */
+export async function claimWork(d: Deps): Promise<{ task: Task; run: (d: Deps, t: Task) => Promise<void> } | null> {
+  const lease = d.cfg.claim.lease_minutes;
+  const fix = await claimFix(d.db, lease);
+  if (fix) return { task: fix, run: dispatch };
+  if (d.github) {
+    const review = await claimStage(d.db, "in_review", "reviewer", lease);
+    if (review) return { task: review, run: runReview };
+    const qa = await claimStage(d.db, "qa", "qa", lease);
+    if (qa) return { task: qa, run: runQa };
+  }
+  const next = await claimNext(d.db, "builder", lease);
+  return next ? { task: next, run: dispatch } : null;
+}
+
 export async function tick(d: Deps): Promise<void> {
   const { db, cfg, log } = d;
+  await step(d, "PR の同期", () => syncPrs(d));
+  await step(d, "Issue の同期", () => syncIssues(d));
+  await step(d, "毎日の確認", () => dailyAudit(d));
+
   const expired = await expireLeases(db, ACTOR);
-  if (expired.length) log(`リース切れで ready に戻した: ${expired.join(", ")}`);
+  if (expired.length) log(`リース切れで担当を外した: ${expired.join(", ")}`);
+  await expireStageLeases(db);
   if (cfg.limits.enabled) {
     const stuck = await enforceLimits(db, ACTOR, cfg.limits.max_attempts, cfg.limits.max_runs_per_task);
     if (stuck.length) log(`上限を超えたので needs_human にした: ${stuck.join(", ")}`);
@@ -71,14 +105,13 @@ export async function tick(d: Deps): Promise<void> {
   const blocked = await claimBlocked(db, cfg);
   if (blocked) return log(`新しい claim を止めている: ${blocked}`);
 
-  const busy = await db.query<{ n: string }>(
-    "select count(*) as n from tasks where status = 'in_progress' and assignee_type = 'agent'");
-  let free = cfg.claim.max_parallel_tasks - Number(busy.rows[0]?.n ?? 0);
+  let free = cfg.claim.max_parallel_tasks - (await busyAgents(db));
   const running: Array<Promise<void>> = [];
   while (free-- > 0) {
-    const task = await claimNext(db, "builder", cfg.claim.lease_minutes);
-    if (!task) break;
-    running.push(dispatch(d, task).catch((e: unknown) => log(`${task.id}: ${e instanceof Error ? e.message : e}`)));
+    const work = await claimWork(d);
+    if (!work) break;
+    const { task, run } = work;
+    running.push(run(d, task).catch((e: unknown) => log(`${task.id}: ${e instanceof Error ? e.message : e}`)));
   }
   await Promise.all(running);
 }

@@ -16,6 +16,7 @@ export interface Job {
   gitCommonDir: string;    // worktree の元になったリポジトリの .git（ホストの絶対パス）
   outDir: string;          // エージェントが result.json を書く場所
   timeoutMinutes: number;
+  model?: string;          // reviewer_model など、役ごとに変えるとき
 }
 
 /** エージェントが /out/result.json に書く報告。中身は材料として扱う。 */
@@ -93,6 +94,10 @@ export function dockerArgs(job: Job, o: DockerOptions, name: string, env = proce
     "-w", job.worktree,
   ];
   for (const k of AUTH_ENV) if (env[k]) args.push("-e", k);
+  if (job.model) {
+    if (!/^[A-Za-z0-9._:-]+$/.test(job.model)) throw new Error(`モデル名が不正: ${job.model}`);
+    args.push("-e", `AGENTFLOW_MODEL=${job.model}`);
+  }
   if (o.network === "none") {
     args.push("--network", "none");
   } else {

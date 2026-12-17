@@ -8,7 +8,11 @@ set -euo pipefail
 git config --global --add safe.directory '*'
 git config --global commit.gpgsign false
 
+model_args=()
+if [ -n "${AGENTFLOW_MODEL:-}" ]; then model_args=(--model "$AGENTFLOW_MODEL"); fi
+
 exec claude -p "$(cat /out/prompt.md)" \
+  "${model_args[@]}" \
   --output-format json \
   --permission-mode bypassPermissions \
   --settings /agentflow/.claude/settings.json \
