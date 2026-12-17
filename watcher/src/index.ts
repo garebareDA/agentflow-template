@@ -30,6 +30,7 @@ import { linearTriggers, syncLinear } from "./linear-sync.js";
 import { syncFileChanges, syncSchedules } from "./triggers.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
+import { makeCi } from "./local-ci.js";
 import { DockerRunner, DryRunner, type Runner } from "./runner.js";
 
 /** 新しい claim を止める理由。なければ null。 */
@@ -190,7 +191,7 @@ async function main(): Promise<void> {
   const browserQa = cfg.repositories.some((r) => browserTarget(r)) ? new BrowserQa(browserQaSettings(cfg)) : null;
   const d: Deps = {
     db: pool("agent"), cfg, root, log: console.log, browserQa,
-    runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null, linear,
+    runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null, linear, ci: makeCi(cfg),
   };
   const once = process.argv.includes("--once");
   let stop = false;

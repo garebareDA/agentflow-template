@@ -17,6 +17,9 @@ repositories: []             # 最初のプロダクトは後で足す。例:
 #  - name: hello             # remote を書かないと、手元だけで回す（GitHub を使わない）
 #    stack: web              # repositories/hello に git のリポジトリを置く（scripts/local-demo-repo.sh で作れる）
 #                            # PR の代わりに repositories/hello にブランチを置き、マージは人が手元でする
+#    ci:                     # 手元だけのときの CI（README「手元だけのときの CI」）。書かなければ QA だけで確かめる
+#      install: npm ci       # 依存パッケージの置き場だけに出られるネットワークで動かす（省ける）
+#      commands: [npm test]  # ネットワークなしで順に動かす
 
 claim:
   enabled: true
@@ -181,6 +184,8 @@ execution:
       image: agentflow-agent:latest          # runner/Dockerfile から人が作る
       internal_network: agentflow-agents     # 外に出られないネットワーク（docker-compose.yml）
       proxy_url: http://agentflow-egress:3128  # 出口。Claude の API だけ通す
+      packages_network: agentflow-packages     # 手元の CI で依存パッケージを入れるときのネットワーク
+      packages_proxy_url: http://agentflow-packages:3128  # その出口。パッケージの置き場だけ通す
       memory: 4g
       cpus: "2"
 

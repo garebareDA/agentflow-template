@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 手元で動かす準備をまとめてする。何度動かしてもよい。
 #   1. .env と必要な値を確かめる
-#   2. DB（Postgres）と出口（squid）を docker compose で起こし、まだ入れていないマイグレーションを入れる
+#   2. DB（Postgres）と出口（squid、エージェント用と CI の依存パッケージ用）を docker compose で起こし、まだ入れていないマイグレーションを入れる
 #   3. エージェントのコンテナの image を作る（まだなければ）
 #   4. watcher と CLI を作る（npm ci と build）
 # 終わったら、README の「手元で動かす」の続き（リポジトリを足す、タスクを作る、watcher を起こす）をする。
@@ -34,7 +34,7 @@ done
   || fail ".env に CLAUDE_CODE_OAUTH_TOKEN（claude setup-token で作る）か ANTHROPIC_API_KEY を書く"
 
 say "DB と出口を起こす"
-docker compose up -d db egress
+docker compose up -d db egress packages
 for _ in $(seq 1 60); do
   if docker compose exec -T db pg_isready -U postgres -d agentflow >/dev/null 2>&1; then break; fi
   sleep 2

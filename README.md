@@ -56,8 +56,8 @@ Claude Code をこのフォルダで開き `/setup` と打つと、この手順�
 
 手元だけのときの決まり:
 - エージェントのコンテナには、人のリポジトリではなく写し（`.worktrees/_mirror/<名前>`）の worktree だけを渡します。エージェントは人の main を動かせません
-- CI はありません。qa がコンテナの中でテストを動かし、受け入れ条件を1つずつ確かめます
-- コンテナは Claude の API にしか出られないので、依存パッケージを入れるプロジェクトはまだ動きません（最初は依存のないもので試す）
+- CI は、リポジトリに `ci` を書いたときだけ動かします（下の「手元だけのときの CI」）。書かなければ、qa がコンテナの中でテストを動かし、受け入れ条件を1つずつ確かめます
+- エージェントのコンテナは Claude の API にしか出られません。依存パッケージは CI の `install` が入れ、同じタスクの worktree の後の実行（直し、レビュー、QA）で使えます
 - approved の前にマージすると、警告を残して needs_human にします。マージせずにブランチを消すと needs_human にします
 - スカッシュや cherry-pick でマージしたときは、`npm run af-admin -- task merged --task <id> --by <名前>` で記録します
 
@@ -65,6 +65,23 @@ DB をこの版より前に作っていたら、`npm run local:up`（または `
 ```bash
 scripts/db-migrate.sh --baseline 006   # 006 まで入れてあるとき
 ```
+
+### 手元だけのときの CI
+`remote` のないリポジトリに `ci` を書くと、レビューの前と approved にする前に、watcher がコンテナの中でコマンドを順に動かします。失敗したら出力の最後を指摘にして、書いた役に戻します。同じコミットの結果は DB（`local_ci`）に残し、二度は動かしません。
+```yaml
+repositories:
+  - name: hello
+    stack: web
+    ci:
+      install: npm ci          # 省ける。依存パッケージの置き場だけに出られるネットワークで動かす
+      commands: [npm run lint, npm test]   # ネットワークなしで順に動かす
+      timeout_minutes: 20      # コマンド1つの上限（既定 20）
+      # image: my-ci:latest    # 既定はエージェントの image
+```
+- テストのコマンドはネットワークなし、root ではなく、worktree の `.git` は読み取り専用にして動かします
+- `install` は出口 `agentflow-packages`（`runner/egress/packages.conf`）を通り、npm、PyPI、crates.io、Go の置き場にだけ出られます。足りなければ人がそこに足します。インストール時のスクリプトは動かしません
+- 依存パッケージのファイル（`dependencies.files`）がブランチで変わっていたら、入れずに失敗にします（人の承認が要る）
+- `execution.local.runner` が `dry-run` のときは動かさずに通します
 
 ### Nix で道具をそろえる
 `flake.nix` が、手元の流れに要る道具（Node 22、git、jq、psql と pgvector 入りの Postgres、docker と compose の CLI）をそろえます。Docker の本体は入らないので、別に起こします。Linux（x86_64、aarch64）と Apple シリコンの Mac で使えます（Intel Mac は nixpkgs 26.11 で外れました）。
@@ -313,6 +330,5 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 ## まだ作っていないもの
 - Linear のコメントを、指摘として改善ループに取り込む（今は GitHub の PR のレビューだけ）
 - cloud のランナー
-- 手元だけのときの CI（今は qa がコンテナの中でテストを動かす）と、コンテナの中での依存パッケージの取得
 - GitHub と一緒に使うときも、手元と同じように写しから worktree を作る（今は repositories/<名前> の .git をコンテナに渡す。config と hooks は読み取り専用）
 - メモリのベクトル検索（今は全文検索）

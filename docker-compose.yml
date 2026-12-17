@@ -31,10 +31,24 @@ services:
       - agents
       - outside
 
+  # 手元の CI で依存パッケージを入れるときの出口。パッケージの置き場だけを通す
+  packages:
+    image: ubuntu/squid:latest   # 動いた版に固定するとよい
+    container_name: agentflow-packages
+    volumes:
+      - ./runner/egress/packages.conf:/etc/squid/squid.conf:ro
+    networks:
+      - packages
+      - outside
+
 networks:
   # エージェントのコンテナはこのネットワークだけに入る。外へは egress を通るしかない
   agents:
     name: agentflow-agents
+    internal: true
+  # 手元の CI で依存パッケージを入れるコンテナだけが入る。外へは packages を通るしかない
+  packages:
+    name: agentflow-packages
     internal: true
   outside:
     name: agentflow-outside

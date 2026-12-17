@@ -1,5 +1,6 @@
 // ビルダーの1回の実行: worktree を用意し、エージェントを動かし、結果を確かめて
 // push と PR を出す。push と PR は watcher だけがする（エージェントはトークンを持たない）。
+import type { CiRunner } from "./local-ci.js";
 import { join, resolve } from "node:path";
 import type pg from "pg";
 import { dockerSettings, draftUntilApproved, isLocalRepo, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
@@ -31,6 +32,7 @@ export interface Deps {
   root: string;               // テンプレートの場所（repositories/ と .worktrees/ の親）
   log: (s: string) => void;
   push?: typeof pushBranch;   // 試験で差し替える
+  ci?: CiRunner | null;       // 手元だけのときの CI（docker のランナーで、ci を書いたリポジトリがあるときだけ）
 }
 
 /** 人のリポジトリ（repositories/<名前>）。 */

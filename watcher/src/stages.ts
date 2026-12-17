@@ -14,6 +14,7 @@ import { parseRemote } from "./git.js";
 import { browserTarget } from "./browser-qa.js";
 import { buildPrompt } from "./prompt.js";
 import { proposedMemories, settleMemories } from "./proposals.js";
+import { localCi } from "./local-ci.js";
 import { ciState, qaDecision, reviewDecision } from "./rules.js";
 import type { AgentReport, Role } from "./runner.js";
 
@@ -131,10 +132,21 @@ async function openPr(d: Deps, task: Task, ctx: Ctx) {
   return pr.state === "open" ? { sha: pr.head.sha } : null;
 }
 
-/** CI の状態。手元だけのときは CI がないので、QA がテストを動かして確かめる。 */
-async function ci(d: Deps, ctx: Ctx, sha: string) {
-  if (ctx.local) return { state: "success" as const, failures: [] as string[] };
-  return ciState(await d.github!.checkRuns(ctx.owner, ctx.name, sha));
+/**
+ * CI の状態。GitHub のリポジトリは GitHub の CI を見る。手元だけのときは、ci を書いていれば
+ * コンテナの中で動かす（書いていなければ、QA がテストを動かして確かめる）。
+ */
+async function ci(d: Deps, task: Task, ctx: Ctx, sha: string, wt?: { path: string; head: string }):
+  Promise<{ state: "success" | "failure" | "pending" | "none"; failures: string[] }> {
+  if (!ctx.local) return ciState(await d.github!.checkRuns(ctx.owner, ctx.name, sha));
+  if (!ctx.repo.ci) return { state: "success", failures: [] };
+  const w = wt ?? await prepare(d, task, ctx);
+  return localCi(d, task, ctx.repo, w.path, w.head, async () => {
+    const v = await heartbeat(d.db, task.id, ctx.version, task.assignee ?? "", d.cfg.claim.lease_minutes);
+    if (v === null) return false;
+    ctx.version = v;
+    return true;
+  });
 }
 
 /** in_review: CI を見て、通っていればレビュアーを動かす。 */
@@ -144,14 +156,16 @@ export async function runReview(d: Deps, task: Task): Promise<void> {
   const pr = await openPr(d, task, ctx);
   if (!pr) return release(d, task, ctx.version);
 
-  const checks = await ci(d, ctx, pr.sha);
+  // 手元だけのときは、CI もレビューも同じ worktree で見る
+  const local = ctx.local && ctx.repo.ci ? await prepare(d, task, ctx) : undefined;
+  const checks = await ci(d, task, ctx, pr.sha, local);
   if (checks.state === "pending") return release(d, task, ctx.version);
   if (checks.state === "failure") {
     await addItems(d, task, "ci", checks.failures);
     return backToFix(d, task, ctx.version, "CI が失敗した");
   }
 
-  const wt = await prepare(d, task, ctx);
+  const wt = local ?? await prepare(d, task, ctx);
   const diff = (await git(wt.path, ["diff", `${task.base_sha}...HEAD`])).slice(0, MAX_DIFF_CHARS);
   const criteria = await criteriaFor(d.db, task.id);
   // レビュアーには差分と受け入れ条件だけを渡す。PR の説明は渡さない（12）
@@ -326,7 +340,7 @@ async function approve(d: Deps, task: Task, ctx: Ctx): Promise<void> {
   // 最後にもう一度: CI が通っていて、開いた指摘がないこと
   const pr = await openPr(d, task, ctx);
   if (!pr) return release(d, task, ctx.version);
-  const checks = await ci(d, ctx, pr.sha);
+  const checks = await ci(d, task, ctx, pr.sha);
   if (checks.state === "pending") return release(d, task, ctx.version);
   if (checks.state === "failure") {
     await addItems(d, task, "ci", checks.failures);
