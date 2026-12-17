@@ -23,7 +23,7 @@ description: 人がこのテンプレートを自分の PC で動かす準備を
    - 「残り:」と出たものを人にしてもらう（多くは Claude の認証を書くこと）。済んだら、もう一度 `scripts/local-env.sh` を動かし「.env はそろった」と出るのを見る
 3. **DB、出口、image、watcher を準備する**
    - `npm run local:up`。止まったら `!!` の行が理由。DB が起きないときは `docker compose logs db` を見る
-   - 前の版の DB がある人は、README にある 005 のマイグレーションを入れてもらう
+   - local:up が足りないマイグレーションを入れる。記録のない前の版の DB だと止まるので、入れてある番号を聞いて `scripts/db-migrate.sh --baseline <番号>` を一度だけ動かしてもらう
 4. **試しのリポジトリを作る**
    - `scripts/local-demo-repo.sh hello`
    - `agentflow.yml` の `repositories` に `- { name: hello, stack: web }` を足し、`execution.local.runner` を `docker` にして、コミットしてもらう
@@ -36,7 +36,6 @@ description: 人がこのテンプレートを自分の PC で動かす準備を
    - API キーは使わない。人に一度だけ、README の「Linear のチケットを取り込む」の `claude mcp add` の2行を打ってもらい、`claude` の `/mcp` でブラウザからログインしてもらう（ログインは人がする）
    - 確かめる: `claude mcp list` に `linear-readonly`（と書くなら `linear`）が出て、つながっていること
    - チームの運用を聞く: チームのキー、取ってよい状態の名前、ラベル、進み具合を返す状態の名前。README の「Linear のチケットを取り込む」の形で `agentflow.yml` に書く行を示し、人がコミットする
-   - 前の版の DB がある人は、README にある 006 のマイグレーションを入れてもらう
 7. **Web アプリの QA を Chrome でするなら（任意）**
    - 拡張機能の導入、Claude へのログイン、Chrome のプロフィールづくりは人がする。README の「Web アプリの QA を Chrome で確かめる」の 1 から 3 を見せる。ふだんのプロフィールでは使わず、サイトへのアクセスは `http://localhost/*` だけにしてもらう
    - 確かめる: 人に `claude --chrome` を開いて `/chrome` でつながっているかを見てもらう
@@ -48,4 +47,5 @@ description: 人がこのテンプレートを自分の PC で動かす準備を
 - タスクが進まない: watcher を起こした後に `agentflow.yml` を直した（起こし直す）、`--repo` の名前が `repositories` にない、または `execution.local.runner` が dry-run のまま（プロンプトを記録するだけ）
 - Linear のチケットが取り込まれない: 最初の1回は時刻を覚えるだけ。`poll_minutes` おきにしか見ない。チケットが自分に付いているか、`pick.states` の名前がチームの状態と同じかを見る。`Linear を読めない` と出たら、`claude` の `/mcp` でログインし直してもらう
 - Chrome の QA で needs_human になる: Chrome が開いていない、拡張機能がつながっていない（`/chrome`）、`qa.start` でサーバーが起きない（`ready_seconds` を過ぎた）、ポートがほかで使われている
+- schedule や file_change でタスクができない: 最初の1回は覚えるだけ。cron は PC の時刻で見る。前のタスクが終わっていないと作らない（`skip_if_open`）。file_change は main に入った変更だけを見る
 - 依存パッケージを入れるプロジェクトは、まだ動かない（コンテナは Claude の API にしか出られない）

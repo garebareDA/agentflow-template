@@ -11,12 +11,8 @@ services:
       HUMAN_DB_PASSWORD: ${HUMAN_DB_PASSWORD:?}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./taskdb/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
-      - ./taskdb/migrations/002_rules.sql:/docker-entrypoint-initdb.d/002_rules.sql:ro
-      - ./taskdb/migrations/003_runner.sql:/docker-entrypoint-initdb.d/003_runner.sql:ro
-      - ./taskdb/migrations/004_loops.sql:/docker-entrypoint-initdb.d/004_loops.sql:ro
-      - ./taskdb/migrations/005_local.sql:/docker-entrypoint-initdb.d/005_local.sql:ro
-      - ./taskdb/migrations/006_linear.sql:/docker-entrypoint-initdb.d/006_linear.sql:ro
+      - ./taskdb/migrations:/agentflow-migrations:ro          # 新しく作るとき、下の 000_migrate.sh が番号の順に入れる
+      - ./scripts/db-migrate.sh:/docker-entrypoint-initdb.d/000_migrate.sh:ro
       - ./scripts/db-init.sh:/docker-entrypoint-initdb.d/900_users.sh:ro
     ports:
       - "127.0.0.1:5432:5432"

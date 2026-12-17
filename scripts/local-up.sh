@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 手元で動かす準備をまとめてする。何度動かしてもよい。
 #   1. .env と必要な値を確かめる
-#   2. DB（Postgres）と出口（squid）を docker compose で起こす
+#   2. DB（Postgres）と出口（squid）を docker compose で起こし、まだ入れていないマイグレーションを入れる
 #   3. エージェントのコンテナの image を作る（まだなければ）
 #   4. watcher と CLI を作る（npm ci と build）
 # 終わったら、README の「手元で動かす」の続き（リポジトリを足す、タスクを作る、watcher を起こす）をする。
@@ -40,6 +40,9 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 docker compose exec -T db pg_isready -U postgres -d agentflow >/dev/null || fail "DB が起きない（docker compose logs db を見る）"
+
+say "DB にまだ入れていないマイグレーションを入れる"
+scripts/db-migrate.sh || fail "マイグレーションを入れられない（前の版の DB なら、scripts/db-migrate.sh --baseline <入れてある番号>）"
 
 say "エージェントの image を確かめる"
 if docker image inspect agentflow-agent:latest >/dev/null 2>&1; then

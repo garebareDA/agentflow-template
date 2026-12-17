@@ -107,6 +107,9 @@ limits:                      # リトライとコストの上限（回数は既�
 
 notify:                      # 知らせ先。まずは GitHub の通知だけ（レビュアー指名と needs_human ラベル）
   via: [github]
+  digest:                    # 承認待ちを1日1回まとめる（false で止める）
+    hour: 9                  # この時（PC の時刻）を過ぎた最初の回に出す
+    # repo: my-web           # 書いたら、この GitHub のリポジトリの Issue にも毎日コメントする
 
 triggers:
   - type: task_created       # DB にタスクが入ったら（CLI や他のトリガーから）
@@ -131,11 +134,24 @@ triggers:
   #     done: Done                 # マージされた
   #   comment: true                # 受け入れ条件がないとき、チケットにそう書く
   # 人のレビュー（review_response）は、トリガーに書かなくても PR ごとに取り込む
-  # 次のトリガーはまだ watcher が対応していない
-  # - type: file_change
-  #   paths: [docs/product.md]
+  # 決まった時刻にタスクを作る。時刻は watcher を動かす PC の時刻（分 時 日 月 曜日）
   # - type: schedule
-  #   cron: "*/15 * * * *"
+  #   name: weekly-deps            # 名前（何を覚えておくかの鍵。schedule と file_change で重ねない）
+  #   cron: "0 9 * * 1"            # 毎週月曜の 9 時
+  #   repo: hello
+  #   title: 依存パッケージの更新を確かめる
+  #   body: 古くなった依存を一覧にして、上げてよいものだけ上げる   # 書く役に材料として渡す
+  #   criteria:                    # 受け入れ条件。書けば ready、なければ needs_human
+  #     - テストがすべて通る
+  #   skip_if_open: true           # 前に作ったタスクが終わっていなければ作らない（既定）
+  # main で決めたファイルが変わったらタスクを作る（人のマージで変わったとき）
+  # - type: file_change
+  #   name: product
+  #   repo: hello
+  #   paths: [docs/product.md]     # リポジトリの中のパス。フォルダも書ける
+  #   title: docs/product.md の変更に合わせて、残りのタスクと README を見直す
+  #   criteria:
+  #     - README の説明が docs/product.md と食い違っていない
 
 trigger_policy:
   allowed_actors: [garebareDA]           # この ID からの出来事だけ受け付ける
