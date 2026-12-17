@@ -1,0 +1,39 @@
+---
+name: setup
+description: 人がこのテンプレートを自分の PC で動かす準備をするときに使う（/setup）。道具の確認、.env、DB と出口、エージェントの image、試しのリポジトリとタスクまでを順に進める。エージェントのタスクの中では使わない。
+---
+# 手元で動かす準備
+
+人と一緒に、README の「手元で動かす（GitHub なし）」を最後まで進める。1つずつ確かめ、できたことと残りを短く伝える。
+
+## 守ること
+- `.env` は読まない、表示しない。中の値をチャットに貼ってもらわない。値の確認は `scripts/local-env.sh` と `scripts/local-up.sh` の出力（値は出ない）で見る
+- Claude の認証（`CLAUDE_CODE_OAUTH_TOKEN` か `ANTHROPIC_API_KEY`）は、人が自分で `.env` に書く。`claude setup-token` は人に手元で動かしてもらう
+- 道具（Nix、Docker、Node）を PC に入れるのは人がする。入れ方を伝えるだけにする
+- `agentflow.yml` は人が直してコミットする。直す行を示すだけにする
+- マージは人がする
+
+## 手順
+1. **道具をそろえる**
+   - `command -v nix` があれば Nix を使う。`nix develop`（direnv があれば `direnv allow`）で node 22、git、psql、docker の CLI がそろう。シェルの中かは `echo $AGENTFLOW_NIX` が 1 かで分かる
+   - Nix がなければ、`node --version`（22 以上）、`git --version`、`docker compose version` を確かめる
+   - どちらでも、Docker の本体は別に要る。`docker info` が通るか確かめる。通らなければ Docker Desktop、OrbStack、colima などを起こしてもらう
+2. **.env を作る**
+   - `npm view @anthropic-ai/claude-code version` で Claude Code の版を見て、`scripts/local-env.sh --claude-version <版>` を動かす。パスワードは乱数で埋まる
+   - 「残り:」と出たものを人にしてもらう（多くは Claude の認証を書くこと）。済んだら、もう一度 `scripts/local-env.sh` を動かし「.env はそろった」と出るのを見る
+3. **DB、出口、image、watcher を準備する**
+   - `npm run local:up`。止まったら `!!` の行が理由。DB が起きないときは `docker compose logs db` を見る
+   - 前の版の DB がある人は、README にある 005 のマイグレーションを入れてもらう
+4. **試しのリポジトリを作る**
+   - `scripts/local-demo-repo.sh hello`
+   - `agentflow.yml` の `repositories` に `- { name: hello, stack: web }` を足し、`execution.local.runner` を `docker` にして、コミットしてもらう
+5. **タスクを1つ回す**
+   - README の例のとおり `npm run af -- task create --repo hello ... --ready`
+   - `npm run watch -- --once` で1周、または `npm run watch` で回し続ける。進み具合は `npm run af-admin -- queue`
+   - approved になったら、watcher のログに出る `git -C repositories/hello diff ...` で人に見てもらう。マージは人がする
+
+## うまくいかないとき
+- `docker` が権限で失敗する: Docker の本体が起きていないか、ユーザーが docker グループにいない
+- image が作れない: `CLAUDE_CODE_VERSION` が空か、存在しない版
+- タスクが進まない: watcher を起こした後に `agentflow.yml` を直した（起こし直す）、`--repo` の名前が `repositories` にない、または `execution.local.runner` が dry-run のまま（プロンプトを記録するだけ）
+- 依存パッケージを入れるプロジェクトは、まだ動かない（コンテナは Claude の API にしか出られない）

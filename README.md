@@ -17,17 +17,17 @@ Web アプリでもゲームでも同じ骨格を使います。設計の全体�
 GitHub を使わず、PC の上だけでタスクを最後まで回せます。`agentflow.yml` の `repositories` で `remote` を書かないリポジトリは手元だけで回し、PR の代わりに `repositories/<名前>` にブランチを置きます。マージは人が手元でします。
 
 人が用意するもの:
-- Docker（compose が使えるもの）、Node 22 以上、git
+- Docker の本体（Docker Desktop、OrbStack、colima など、compose が使えるもの）
+- Node 22 以上と git。Nix があれば `nix develop` でそろう（下の「Nix で道具をそろえる」）
 - Claude の認証: `claude setup-token` で作るトークンか、API キー
 
-1. `.env` を作る。
+Claude Code をこのフォルダで開き `/setup` と打つと、この手順を一緒に進めます（`.claude/skills/setup`）。
+
+1. `.env` を作る。パスワードは乱数で埋まり、値は画面に出ません。
    ```bash
-   cp .env.example .env
+   scripts/local-env.sh --claude-version "$(npm view @anthropic-ai/claude-code version)"
    ```
-   `.env` に次を書きます（Git には入れません）。
-   - 3つのパスワード（`AGENT_DATABASE_URL` と `HUMAN_DATABASE_URL` の中のパスワードも同じ値にする）
-   - `CLAUDE_CODE_OAUTH_TOKEN` か `ANTHROPIC_API_KEY`
-   - `CLAUDE_CODE_VERSION`（エージェントのコンテナに入れる Claude Code の版）
+   残りの `CLAUDE_CODE_OAUTH_TOKEN` か `ANTHROPIC_API_KEY` は、自分で `.env` に書きます（Git には入れません）。もう一度動かして「.env はそろった」と出れば済みです。
 2. 準備をまとめてする。DB と出口を起こし、エージェントの image を作り、watcher を作ります。
    ```bash
    npm run local:up
@@ -65,6 +65,15 @@ DB をこの版より前に作っていたら、足した列を入れます（�
 ```bash
 docker compose exec -T db psql -U postgres -d agentflow < taskdb/migrations/005_local.sql
 ```
+
+### Nix で道具をそろえる
+`flake.nix` が、手元の流れに要る道具（Node 22、git、jq、psql と pgvector 入りの Postgres、docker と compose の CLI）をそろえます。Docker の本体は入らないので、別に起こします。Linux（x86_64、aarch64）と Apple シリコンの Mac で使えます（Intel Mac は nixpkgs 26.11 で外れました）。
+```bash
+nix develop          # 道具の入ったシェル。direnv があれば direnv allow で自動
+nix build            # watcher と CLI を作る（result/bin/agentflow-watch など。テンプレートのフォルダで動かす）
+nix flake check      # 型の確認と、DB を使わない試験
+```
+シェルの中では、`scripts/test-db.sh` を Docker なしで流せます（`initdb` で作った Postgres に PGHOST などを向ける）。`package-lock.json` を変えたら、`flake.nix` の `npmDepsHash` も変えます（`nix build` が正しい値を出します）。
 
 ## GitHub と一緒に使う（PR を出す）
 `remote` を書いたリポジトリでは、watcher が push して PR を出します。手元で動かすときの用意に加えて、人が用意するもの:
@@ -138,8 +147,10 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub との同期、毎日の確認（マージのコードはない） |
 | `runner/` | エージェントのコンテナと、外への出口（Claude の API だけ通す） |
 | `.claude/` | planner、builder、reviewer、qa、release、test-writer の定義、禁止コマンド、タスク分けのスキル |
+| `.claude/skills/setup/` | 人が手元で準備するときの `/setup` スキル |
+| `flake.nix`、`.envrc` | Nix の開発シェルと、watcher と CLI のビルド |
 | `stacks/` | Web と Unity 用の ci.yml、release.yml、AGENTS.md への追記、product.md のひな形 |
-| `scripts/` | 手元で動かす準備（`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、バックアップ、DB の試験 |
+| `scripts/` | 手元で動かす準備（`local-env.sh`、`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、バックアップ、DB の試験 |
 
 ## まだ作っていないもの
 - docker のエージェントからメモリやタスクの提案を受け取る仕組み（今はコンテナから DB に触れない）
