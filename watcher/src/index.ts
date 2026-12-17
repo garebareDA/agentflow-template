@@ -7,6 +7,7 @@
 //   - 使い終わった worktree を片付ける（15）
 //   - 空きの数だけ、直し → レビュー → QA → 新しいタスクの順に取って動かす
 //   - 手元だけで回すリポジトリでは、人が手元でマージしたかを確かめる（syncLocal）
+//   - schedule と file_change のトリガーでタスクを作る（triggers.ts）
 // watcher はマージの処理を持たない（32）。
 import { resolve } from "node:path";
 import type pg from "pg";
@@ -24,6 +25,7 @@ import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { LinearMcp, mcpSettings } from "./linear.js";
 import { linearTriggers, syncLinear } from "./linear-sync.js";
+import { syncFileChanges, syncSchedules } from "./triggers.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
 import { DockerRunner, DryRunner, type Runner } from "./runner.js";
@@ -98,6 +100,8 @@ export async function tick(d: Deps): Promise<void> {
   await step(d, "手元のマージの確認", () => syncLocal(d));
   await step(d, "Issue の同期", () => syncIssues(d));
   await step(d, "Linear の同期", () => syncLinear(d));
+  await step(d, "schedule のトリガー", () => syncSchedules(d));
+  await step(d, "file_change のトリガー", () => syncFileChanges(d));
   await step(d, "毎日の確認", () => dailyAudit(d));
   await step(d, "承認待ちのまとめ", () => dailyDigest(d));
 
