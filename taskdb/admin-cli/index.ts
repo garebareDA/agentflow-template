@@ -9,7 +9,7 @@ import { parse } from "yaml";
 import { loadConfig } from "../src/config.js";
 import { pool, withTx } from "../src/db.js";
 import { newId } from "../src/ids.js";
-import { approveMemory } from "../src/memory.js";
+import { decideRequest } from "../src/approvals.js";
 import { DEFAULT_KEY, PUBLIC_KEY_PATH, generateReleaseKey, publicKeyOf, signApproval } from "../src/release.js";
 import { logEvent } from "../src/tasks.js";
 import { args, need, print } from "../src/args.js";
@@ -55,21 +55,7 @@ async function main(): Promise<void> {
     } else if (group === "approve" || group === "reject") {
       const id = Number(need(a, "request"));
       const by = need(a, "by");
-      await withTx(db, async (c) => {
-        const r = await c.query("select * from approval_requests where id = $1 and status = 'pending' for update", [id]);
-        const req = r.rows[0] as { kind: string; task_id: string | null; target: string | null } | undefined;
-        if (!req) throw new Error(`承認待ち ${id} がない`);
-        await c.query("update approval_requests set status = $2, decided_at = now() where id = $1",
-          [id, group === "approve" ? "approved" : "rejected"]);
-        if (group === "reject") return;
-        await c.query("insert into approvals (task_id, kind, target, approved_by) values ($1, $2, $3, $4)",
-          [req.task_id, req.kind, req.target, by]);
-        if ((req.kind === "criteria_rewrite" || req.kind === "agent_added_criteria") && req.task_id && req.target) {
-          await c.query("update acceptance_criteria set approval = 'approved' where task_id = $1 and idx = $2",
-            [req.task_id, Number(req.target)]);
-        }
-        if (req.kind === "global_memory" && req.target) await approveMemory(c, req.target, by);
-      });
+      await withTx(db, (c) => decideRequest(c, id, by, group === "approve"));
       print({ [group === "approve" ? "approved" : "rejected"]: id });
     } else if (group === "criterion" && cmd === "approve") {
       const task = need(a, "task");

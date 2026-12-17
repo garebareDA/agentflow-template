@@ -2,6 +2,7 @@
 // マージだけは設定で変えられない（merge.by は human しか受け付けない）。
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
+import { parseCron } from "./cron.js";
 
 export type ExecMode = "local" | "cloud";
 
@@ -85,7 +86,11 @@ export interface AgentflowConfig {
     max_cost_usd_per_task: number | null;
     daily_budget_usd: number | null;
   };
-  notify: { via: string[] };
+  notify: {
+    via: string[];
+    /** 承認待ちを1日1回まとめる。false で止める。hour は PC の時刻（既定 9）、repo は GitHub に出すときのリポジトリ */
+    digest?: false | { hour?: number; repo?: string };
+  };
   /** Linear を MCP 経由で読むときの Claude Code の設定（linear_issue トリガーを使うときだけ。書かなければ既定値） */
   linear?: {
     claude?: string;            // Claude Code のコマンド（既定 claude）
@@ -129,6 +134,8 @@ export interface AgentflowConfig {
     };
   };
   watcher: { poll_seconds: number; bot_logins: string[] };
+  /** 受け入れ条件のないタスクを、プランナーが条件つきの小さなタスクに分ける（書かなければ動かない） */
+  planner?: { enabled?: boolean };
 }
 
 export class ConfigError extends Error {}
@@ -149,6 +156,10 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   const c = raw as AgentflowConfig;
   const problems: string[] = [];
 
+  if (c.planner !== undefined && c.planner !== null && (typeof c.planner !== "object" ||
+      (c.planner.enabled !== undefined && typeof c.planner.enabled !== "boolean"))) {
+    problems.push("planner.enabled は true か false");
+  }
   if (c.merge?.by !== "human") problems.push("merge.by は human しか受け付けない（エージェントはマージしない）");
   if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
   for (const r of c.repositories ?? []) {
@@ -166,8 +177,30 @@ export function validateConfig(raw: unknown): AgentflowConfig {
       }
     }
   }
+  const triggerNames = new Set<string>();
   for (const t of c.triggers ?? []) {
     if (!TRIGGER_TYPES.has(t.type)) problems.push(`知らないトリガー: ${t.type}`);
+    if (t.type === "schedule" || t.type === "file_change") {
+      const w = t.type;
+      if (typeof t.name !== "string" || !/^[a-z0-9][a-z0-9_-]*$/i.test(t.name)) problems.push(`${w} の name は英数字、_、- の名前にする（何を覚えるかの鍵）`);
+      else if (triggerNames.has(t.name)) problems.push(`schedule と file_change の name が重なっている: ${t.name}`);
+      else triggerNames.add(t.name);
+      if (!(c.repositories ?? []).some((r) => r.name === t.repo)) problems.push(`${w} の repo は repositories にある名前にする: ${String(t.repo)}`);
+      if (typeof t.title !== "string" || !t.title.trim()) problems.push(`${w} の title にタスクの題を書く`);
+      if (t.body !== undefined && typeof t.body !== "string") problems.push(`${w} の body は文にする`);
+      if (t.criteria !== undefined && (!Array.isArray(t.criteria) || t.criteria.some((x) => typeof x !== "string" || !x.trim()))) problems.push(`${w} の criteria は受け入れ条件の文の一覧にする`);
+      if (t.priority !== undefined && ![1, 2, 3].includes(t.priority as number)) problems.push(`${w} の priority は 1、2、3 のどれか`);
+      if (t.skip_if_open !== undefined && typeof t.skip_if_open !== "boolean") problems.push(`${w} の skip_if_open は true か false`);
+    }
+    if (t.type === "schedule") {
+      try { parseCron(String(t.cron ?? "")); } catch (e) { problems.push(`schedule の cron: ${e instanceof Error ? e.message : e}`); }
+    }
+    if (t.type === "file_change") {
+      const ok = (x: unknown) => typeof x === "string" && x.length > 0 && !x.startsWith("/") && !x.startsWith(":") && !x.startsWith("-")
+        && !x.split("/").includes("..");
+      if (!Array.isArray(t.paths) || !t.paths.length || !t.paths.every(ok)) problems.push("file_change の paths は、リポジトリの中のパスの一覧にする（/ や .. や : で始めない）");
+      if (t.branch !== undefined && (typeof t.branch !== "string" || !/^[A-Za-z0-9._/-]+$/.test(t.branch) || t.branch.startsWith("-"))) problems.push("file_change の branch はブランチの名前にする");
+    }
     if (t.type === "linear_issue") {
       const email = (x: unknown) => typeof x === "string" && /^[^@\s]+@[^@\s]+$/.test(x);
       if (typeof t.team !== "string" || !/^[A-Z0-9]+$/i.test(t.team)) problems.push("linear_issue の team は Linear のチームのキー（ENG など）");
@@ -195,6 +228,18 @@ export function validateConfig(raw: unknown): AgentflowConfig {
     if (l.read_server !== undefined && l.read_server === l.write_server) problems.push("linear.read_server と write_server は別の MCP にする（読む方は読み取り専用）");
     if (l.timeout_seconds !== undefined && (typeof l.timeout_seconds !== "number" || l.timeout_seconds <= 0)) problems.push("linear.timeout_seconds は正の数");
     if (l.claude !== undefined && (typeof l.claude !== "string" || !l.claude)) problems.push("linear.claude は Claude Code のコマンド");
+  }
+  const dg = c.notify?.digest as unknown;
+  if (dg !== undefined && dg !== false) {
+    if (typeof dg !== "object" || dg === null) problems.push("notify.digest は false か、hour と repo を書いた形にする");
+    else {
+      const o = dg as Record<string, unknown>;
+      if (o.hour !== undefined && (!Number.isInteger(o.hour) || (o.hour as number) < 0 || (o.hour as number) > 23)) problems.push("notify.digest.hour は 0 から 23 の時");
+      if (o.repo !== undefined) {
+        const r = (c.repositories ?? []).find((x) => x.name === o.repo);
+        if (!r || !r.remote) problems.push("notify.digest.repo は、repositories にある GitHub のリポジトリの名前にする");
+      }
+    }
   }
   const ports = (c.repositories ?? []).filter((r) => r.qa?.mode === "browser").map((r) => r.qa!.port);
   if (new Set(ports).size !== ports.length) problems.push("qa.mode: browser のリポジトリは、別々のポートにする");

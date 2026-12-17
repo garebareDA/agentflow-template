@@ -152,3 +152,27 @@ test("worktree を作り、差分を数える", async () => {
     taskId: "t_1", branch: "agent/t_1/try-1", baseBranch: "main" });
   assert.equal(again.path, wt.path);
 });
+
+test("結果に書いたメモリとタスクの提案を読む（形の違うものは捨てる）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "af-report-"));
+  writeFileSync(join(dir, "result.json"), JSON.stringify({
+    status: "done", summary: "x",
+    memories: [
+      { kind: "lesson", scope: "repo", body: "a".repeat(2000) },
+      { kind: "rule", scope: "repo", body: "kind が違う" },
+      { kind: "fact", scope: "global", body: "global は書けない" },
+      ...Array.from({ length: 8 }, (_, i) => ({ kind: "fact", scope: "task", body: `m${i}` })),
+    ],
+    tasks: [
+      { title: "条件なし", criteria: [] },
+      { title: "直す", criteria: ["通る", 3, ""], why: "壊れている" },
+    ],
+    memory_rejects: ["m_1", 2],
+  }));
+  const r = readReport(dir)!;
+  assert.equal(r.memories!.length, 5);
+  assert.equal(r.memories![0]!.body.length, 1000);
+  assert.ok(r.memories!.every((m) => m.scope !== ("global" as string)));
+  assert.deepEqual(r.tasks, [{ title: "直す", criteria: ["通る"], why: "壊れている" }]);
+  assert.deepEqual(r.memory_rejects, ["m_1"]);
+});
