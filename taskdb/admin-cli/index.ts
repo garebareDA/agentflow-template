@@ -12,6 +12,7 @@ import { newId } from "../src/ids.js";
 import { decideRequest } from "../src/approvals.js";
 import { DEFAULT_KEY, PUBLIC_KEY_PATH, generateReleaseKey, publicKeyOf, signApproval } from "../src/release.js";
 import { logEvent } from "../src/tasks.js";
+import { lockTests } from "../src/testlock.js";
 import { args, need, print } from "../src/args.js";
 
 const HELP = `agentflow-admin <command>
@@ -26,6 +27,8 @@ const HELP = `agentflow-admin <command>
                                             人のレビューの指摘を足し、直しに戻す（手元だけで回すとき。GitHub では PR に書く）
   task merged --task <id> --by <名前>       手元でスカッシュや cherry-pick でマージしたとき、merged と記録する
                                             （git merge なら watcher が自分で気づく）
+  tests approve --task <id> --by <GitHub ID>
+                                            テストを書く役が書いた受け入れテストを、一覧を見て承認し、固定する（ready に戻る）
   tests lock --task <id> --idx <n> --repo-dir <パス> --by <GitHub ID>
                                             受け入れテストのハッシュを固定する（実装前の main で失敗したものだけ、31）
   settings sync                             agentflow.yml を DB に同期する（人のコミットからだけ、10）
@@ -125,6 +128,29 @@ async function main(): Promise<void> {
       if ((r.rowCount ?? 0) === 0) throw new Error("approved のタスクだけ merged にできる");
       await logEvent(db, task, by, "approved", "merged", "merged locally (recorded by hand)");
       print({ merged: task });
+    } else if (group === "tests" && cmd === "approve") {
+      const task = need(a, "task");
+      const repoName = (await db.query<{ repo: string }>("select repo from tasks where id = $1", [task])).rows[0]?.repo;
+      const repo = cfg.repositories.find((r) => r.name === repoName);
+      if (!repo) throw new Error(`タスク ${task} のリポジトリが agentflow.yml にない`);
+      const dir = join("repositories", repo.name);
+      const fetched = new Set<string>();
+      // テストのブランチは、手元だけなら repositories/<名前> に、GitHub なら origin にある
+      const read = (branch: string, path: string): Buffer => {
+        const local = `refs/heads/${branch}`;
+        const hasLocal = !repo.remote && execFileSync("git", ["-C", dir, "for-each-ref", local]).toString().trim() !== "";
+        let ref = local;
+        if (!hasLocal) {
+          ref = `refs/remotes/origin/${branch}`;
+          if (!fetched.has(branch)) {
+            execFileSync("git", ["-C", dir, "fetch", "--quiet", "origin", `+refs/heads/${branch}:${ref}`]);
+            fetched.add(branch);
+          }
+        }
+        return execFileSync("git", ["-C", dir, "show", `${ref}:${path}`], { maxBuffer: 10 * 1024 * 1024 });
+      };
+      const r = await withTx(db, (c) => lockTests(c, task, need(a, "by"), cfg.acceptance.tests_must_fail_on_main, read));
+      print(r);
     } else if (group === "tests" && cmd === "lock") {
       const task = need(a, "task");
       const idx = Number(need(a, "idx"));

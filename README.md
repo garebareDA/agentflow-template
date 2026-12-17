@@ -250,6 +250,16 @@ npm run af-admin -- approve --request 12 --by <自分>
 - 親タスクは needs_human になり、承認待ちを見るよう書き残す。分けられなかったときは、プランナーが決めてほしいことを書く
 - Linear のチケットは、今はタイトルだけを材料に渡す
 
+## 受け入れテストを先に書く（テストを書く役）
+条件の頭に `[test]` か `test:` を付けると（Issue の `- [ ] [test] 2 + 3 = 5 を返す` など）、その条件は受け入れテストになります。`[manual]` か `manual:` なら人が確かめる条件です。`acceptance.test_writer` が true（既定）なら、ビルダーより先にテストを書く役が動きます。
+
+1. テストを書く役が `agentflow/tests/<タスク>` ブランチを作り、`tests/acceptance/` にだけテストを書く。今の main で失敗することも確かめる
+2. watcher がブランチを人のリポジトリ（GitHub なら origin）に置き、「どの条件を、何で確かめるか」の一覧を承認待ち（acceptance_tests）に載せる。タスクは needs_human になる。`tests/acceptance/` の外を変えていたら置かない
+3. 人が一覧とテストを見て、よければ `npm run af-admin -- tests approve --task <id> --by <自分>` で固定する。ハッシュが記録され、ready に戻る
+4. ビルダーはテストのブランチから始める（PR の向き先は main のまま）。テストを変えると QA で落ちる
+
+テストを書く役は1つのタスクで1回だけ動きます。テストが違うときは、自分で直して `tests lock` で固定するか、条件を直してください。
+
 ## リリースする（人だけ）
 `release.yml` は手動実行だけで、実行の前に人の承認を確かめます。承認は、人だけが持つ鍵で「このリポジトリの、このコミットを、このタスクとして出してよい」に署名したものです。エージェントには鍵を渡さないので、エージェントが release.yml を動かしても止まります。
 
@@ -270,6 +280,7 @@ MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | 
 - `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリ、エージェントが提案したタスクとメモリなど
 - `criterion approve`: 受け入れ条件の承認
 - `criterion check --pass | --fail --reason ...`: manual の条件を確かめた結果。通らなければ直しに戻す
+- `tests approve`: テストを書く役が書いた受け入れテストを、一覧を見て固定する（ready に戻る）
 - `tests lock`: main で失敗することを確かめた受け入れテストを固定（ハッシュを記録）
 - `review add`: 手元だけのとき、人のレビューの指摘を足して直しに戻す
 - `task merged`: 手元でスカッシュなどでマージしたときに merged と記録する

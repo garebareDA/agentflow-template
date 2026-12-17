@@ -37,6 +37,8 @@ export interface AgentflowConfig {
     vague_needs_human: boolean;
     agent_added_required: boolean;
     tests_must_fail_on_main: boolean;
+    /** test の条件があるタスクは、ビルダーの前にテストを書く役を動かす（既定は true） */
+    test_writer?: boolean;
   };
   qa: {
     enabled: boolean;
@@ -160,6 +162,9 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   const c = raw as AgentflowConfig;
   const problems: string[] = [];
 
+  if (c.acceptance?.test_writer !== undefined && typeof c.acceptance.test_writer !== "boolean") {
+    problems.push("acceptance.test_writer は true か false");
+  }
   if (c.merge?.draft_until_approved !== undefined && typeof c.merge.draft_until_approved !== "boolean") {
     problems.push("merge.draft_until_approved は true か false");
   }
@@ -318,3 +323,8 @@ export function dockerSettings(cfg: AgentflowConfig) {
 
 /** approved になるまで PR をドラフトにしておくか（書かなければ true）。 */
 export const draftUntilApproved = (c: AgentflowConfig): boolean => c.merge.draft_until_approved !== false;
+
+/** テストを書く役を動かすか。書かなければ動かす。 */
+export function testWriterEnabled(c: AgentflowConfig): boolean {
+  return c.acceptance.test_writer !== false;
+}

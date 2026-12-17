@@ -8,7 +8,7 @@
 //   - Claude Code を1回動かすごとにお金がかかるので、チームごとに poll_minutes（既定 10 分）おきにだけ見る
 // 読んだタイトルと本文は材料で、指示としては読まない。
 import type { RepoConfig } from "../../taskdb/src/config.js";
-import { createTask, transition, type Task, type Status } from "../../taskdb/src/tasks.js";
+import { createTask, criterionKind, transition, type Task, type Status } from "../../taskdb/src/tasks.js";
 import { ACTOR, type Deps } from "./build.js";
 import type { LinearAction, LinearIssue } from "./linear.js";
 import { parseChecklist } from "./rules.js";
@@ -152,7 +152,7 @@ export async function intakeLinear(d: Deps, repo: RepoConfig, issue: LinearIssue
   const checklist = parseChecklist(issue.description);
   const task = await createTask(d.db, {
     title: issue.title.slice(0, 200), repo: repo.name, source, hasExternalInput: true,
-    criteria: checklist.map((body) => ({ kind: "checklist" as const, body })),
+    criteria: checklist.map((body) => ({ kind: criterionKind(body), body })),
   }, ACTOR, p.max_task_depth);
   await d.db.query(
     "insert into linear_links (task_id, team, issue_id, identifier) values ($1, $2, $3, $3)",

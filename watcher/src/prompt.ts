@@ -55,8 +55,12 @@ const REPORT: Record<PromptInput["role"], string[]> = {
     '  "memories": [{"kind": "decision" | "convention" | "lesson" | "fact", "scope": "task" | "repo" | "stack", "body": "1つの学び"}]',
   ],
   "test-writer": [
-    "- テストを tests/acceptance/ にコミットし、今の main で失敗することを確かめる。",
-    "- 終わったら /out/result.json に {\"status\": \"done\" | \"needs_human\", \"summary\": \"…\"} を書く。",
+    "テストの書き方:",
+    "- [test] の条件それぞれに、tests/acceptance/ の下にテストを書いてコミットする。実装は書かない。ほかのパスは変えない。",
+    "- 書いたテストを、このブランチ（今の main と同じ中身）で動かし、失敗することを確かめる。常に通るテストは書き直す。",
+    "- 人は「何を確かめるか」の一覧を見て承認するので、checks にはテストが確かめることを、条件と比べられるように書く。",
+    "- 終わったら /out/result.json に次の形で書く:",
+    '  {"status": "done" | "needs_human", "summary": "何を書いたか", "question": "needs_human のとき", "tests": [{"idx": 条件の番号, "path": "tests/acceptance/…", "checks": "何を確かめるか", "failed_on_main": true, "output": "失敗したときの出力の要約"}]}',
   ],
 };
 

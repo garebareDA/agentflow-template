@@ -135,21 +135,30 @@ export async function logEvent(
  * ready のタスクを1つ取る。1文の条件付き更新で取り合いを防ぐ。
  * 順番は優先度、期限、作成順。依存先がすべて merged か released のものだけ。
  */
-export async function claimNext(db: Q, agent: string, leaseMinutes: number, repo?: string): Promise<Task | null> {
+/** まだテストを書く役が動いていない、固定されていない test の条件がある（必須の条件だけ数える）。 */
+const NEEDS_TESTS = `exists (select 1 from acceptance_criteria c
+                             where c.task_id = t.id and c.kind = 'test' and c.file_hash is null
+                               and (c.origin = 'written' or c.approval = 'approved'))
+                   and not exists (select 1 from runs r where r.task_id = t.id and r.role = 'test-writer')`;
+
+export async function claimNext(
+  db: Q, agent: string, leaseMinutes: number, repo?: string, opts: { skipUnwrittenTests?: boolean } = {},
+): Promise<Task | null> {
   const r = await db.query<Task>(
     `update tasks set status = 'in_progress', assignee = $1, assignee_type = 'agent',
             lease_until = now() + make_interval(mins => $2), attempts = attempts + 1, runs = runs + 1
       where id = (select t.id from tasks t
                    where t.status = 'ready'
-                     and (t.assignee_type is distinct from 'human')
+                     and t.assignee_type is null
                      and ($3::text is null or t.repo = $3)
+                     and not ($4::boolean and ${NEEDS_TESTS})
                      and not exists (select 1 from task_deps d join tasks x on x.id = d.depends_on
                                       where d.task_id = t.id and x.status not in ('merged', 'released'))
                    order by t.priority, t.due_on nulls last, t.created_at
                    limit 1
                    for update skip locked)
       returning *`,
-    [agent, leaseMinutes, repo ?? null],
+    [agent, leaseMinutes, repo ?? null, opts.skipUnwrittenTests ?? false],
   );
   const t = r.rows[0] ?? null;
   if (t) await logEvent(db, t.id, agent, "ready", "in_progress", `claim try-${t.attempts}`);
@@ -160,7 +169,7 @@ export async function claimNext(db: Q, agent: string, leaseMinutes: number, repo
 export async function heartbeat(db: Q, taskId: string, version: number, agent: string, leaseMinutes: number): Promise<number | null> {
   const r = await db.query<{ version: number }>(
     `update tasks set lease_until = now() + make_interval(mins => $4)
-      where id = $1 and version = $2 and assignee = $3 and status in ('in_progress', 'in_review', 'qa')
+      where id = $1 and version = $2 and assignee = $3 and status in ('proposed', 'ready', 'in_progress', 'in_review', 'qa')
       returning version`,
     [taskId, version, agent, leaseMinutes],
   );
@@ -233,6 +242,27 @@ export async function claimPlan(db: Q, leaseMinutes: number, exclude: string[] =
   return r.rows[0] ?? null;
 }
 
+/**
+ * テストを書く役に渡すタスクを取る。ready のまま担当だけ付ける（書き終わったら人の承認待ちにする）。
+ * 依存先が終わっていないものは取らない。
+ */
+export async function claimTestWrite(db: Q, leaseMinutes: number, exclude: string[] = []): Promise<Task | null> {
+  const r = await db.query<Task>(
+    `update tasks set assignee = 'test-writer', assignee_type = 'agent', lease_until = now() + make_interval(mins => $1),
+            runs = runs + 1
+      where id = (select t.id from tasks t
+                   where t.status = 'ready' and t.assignee_type is null and ${NEEDS_TESTS}
+                     and not exists (select 1 from task_deps d join tasks x on x.id = d.depends_on
+                                      where d.task_id = t.id and x.status not in ('merged', 'released'))
+                     and not (t.id = any($2::text[]))
+                   order by t.priority, t.due_on nulls last, t.created_at
+                   limit 1 for update skip locked)
+      returning *`,
+    [leaseMinutes, exclude],
+  );
+  return r.rows[0] ?? null;
+}
+
 /** 指摘を直す実行のために、レビューから戻ってきたタスクを取る。試行回数は増やさない。 */
 export async function claimFix(db: Q, leaseMinutes: number, exclude: string[] = []): Promise<Task | null> {
   const r = await db.query<Task>(
@@ -262,7 +292,7 @@ export async function busyAgents(db: Q): Promise<number> {
 export async function expireStageLeases(db: Q): Promise<number> {
   const r = await db.query(
     `update tasks set assignee = null, assignee_type = null, lease_until = null
-      where status in ('proposed', 'in_review', 'qa', 'approved') and assignee_type = 'agent' and lease_until < now()`);
+      where status in ('proposed', 'ready', 'in_review', 'qa', 'approved') and assignee_type = 'agent' and lease_until < now()`);
   return r.rowCount ?? 0;
 }
 
@@ -326,6 +356,16 @@ export async function listTasks(db: Q, status?: string): Promise<Task[]> {
     [status ?? null],
   );
   return r.rows;
+}
+
+/**
+ * 条件の文の頭で種類を決める。「[test]」か「test:」で始まれば受け入れテスト（テストを書く役が tests/acceptance/ に書く）、
+ * 「[manual]」か「manual:」なら人が確かめる条件、ほかは checklist。文は原文のまま残す。
+ */
+export function criterionKind(body: string): "checklist" | "test" | "manual" {
+  const m = /^\s*(?:\[(test|manual)\]|(test|manual)\s*[:：])/i.exec(body);
+  const k = (m?.[1] ?? m?.[2])?.toLowerCase();
+  return k === "test" || k === "manual" ? k : "checklist";
 }
 
 export async function criteriaFor(db: Q, taskId: string) {

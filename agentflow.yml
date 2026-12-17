@@ -34,6 +34,7 @@ acceptance:
   vague_needs_human: true    # 書き直し案は人が承認するまで ready にしない
   agent_added_required: false  # エージェントが足した条件は承認まで必須にしない
   tests_must_fail_on_main: true  # 実装前の main で失敗するテストだけ固定する（31）
+  test_writer: true          # 「[test] 〜」の条件があれば、ビルダーの前にテストを書く役が tests/acceptance/ に書く
 
 qa:
   enabled: true

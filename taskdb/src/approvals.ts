@@ -7,6 +7,9 @@ export async function decideRequest(c: pg.PoolClient, id: number, by: string, ap
   const r = await c.query("select * from approval_requests where id = $1 and status = 'pending' for update", [id]);
   const req = r.rows[0] as { kind: string; task_id: string | null; target: string | null } | undefined;
   if (!req) throw new Error(`承認待ち ${id} がない`);
+  if (approve && req.kind === "acceptance_tests") {
+    throw new Error("受け入れテストは agentflow-admin tests approve --task <id> で承認する（ハッシュを固定するため）");
+  }
   await c.query("update approval_requests set status = $2, decided_at = now() where id = $1",
     [id, approve ? "approved" : "rejected"]);
 
