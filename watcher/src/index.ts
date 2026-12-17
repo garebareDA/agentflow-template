@@ -31,6 +31,7 @@ import { syncFileChanges, syncSchedules } from "./triggers.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
 import { makeCi } from "./local-ci.js";
+import { makeCloud } from "./cloud.js";
 import { makeEmbedder } from "../../taskdb/src/embedding.js";
 import { embedPendingMemories } from "../../taskdb/src/memory.js";
 import { DockerRunner, DryRunner, type Runner } from "./runner.js";
@@ -157,7 +158,8 @@ export async function tick(d: Deps): Promise<void> {
     let started = () => {};
     const startedP = new Promise<"started">((r) => { started = () => r("started"); });
     const runner: Runner = { run: (job, still) => { started(); return d.runner.run(job, still); } };
-    const p = run({ ...d, runner }, task)
+    const cloud: Runner | null = d.cloud ? { run: (job, still) => { started(); return d.cloud!.run(job, still); } } : null;
+    const p = run({ ...d, runner, cloud }, task)
       .catch((e: unknown) => log(`${task.id}: ${e instanceof Error ? e.message : e}`))
       .then(() => "done" as const);
     running.push(p);
@@ -166,12 +168,17 @@ export async function tick(d: Deps): Promise<void> {
   await Promise.all(running);
 }
 
-async function dispatch(d: Deps, task: Task): Promise<void> {
+export async function dispatch(d: Deps, task: Task): Promise<void> {
   if (await overBudget(d, task)) return;
   const mode = execModeFor(d.cfg, task.repo, task.exec_mode);
-  if (mode === "cloud") {
-    // GitHub Free の非公開リポジトリでは main を守れないので cloud は使わない（3）
-    await transition(d.db, task.id, task.version, "needs_human", ACTOR, "cloud のランナーはまだない（ブランチ保護の確認が要る）");
+  if (mode === "cloud" && d.cfg.execution.local.runner !== "dry-run") {
+    // 人が用意したサーバーの Docker で実装する。push と PR は今までどおり PC の watcher がする
+    if (!d.cloud) {
+      await transition(d.db, task.id, task.version, "needs_human", ACTOR,
+        "cloud を選んだが、cloud のランナーを書いていない（execution.cloud.provider。README）");
+      return;
+    }
+    await runBuilder({ ...d, runner: d.cloud }, task);
     return;
   }
   await runBuilder(d, task);
@@ -198,10 +205,13 @@ async function main(): Promise<void> {
   const linear = linearTriggers(cfg).length ? new LinearMcp(mcpSettings(cfg)) : null;
   // Web アプリの QA は、PC の Claude Code の Claude in Chrome で確かめる（qa.mode: browser。README）
   const browserQa = cfg.repositories.some((r) => browserTarget(r)) ? new BrowserQa(browserQaSettings(cfg)) : null;
+  // cloud のサーバーに要るものがそろっているかを、始めに一度だけ確かめる（足りなくても止めない）
+  const cloud = makeCloud(cfg, root);
+  cloud?.check().then((ps) => ps.forEach((p) => console.error(`cloud: ${p}`))).catch(() => undefined);
   const d: Deps = {
     db: pool("agent"), cfg, root, log: console.log, browserQa,
     runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null, linear, ci: makeCi(cfg),
-    embedder: makeEmbedder(cfg),
+    embedder: makeEmbedder(cfg), cloud,
   };
   const once = process.argv.includes("--once");
   let stop = false;

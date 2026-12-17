@@ -175,14 +175,17 @@ trigger_policy:
 execution:
   default: local              # local か cloud
   repos: {}                   # リポジトリごとの指定。例: { my-web: cloud, my-game: local }
-  cloud:
-    environment: agentflow    # claude.ai/code で人が作るクラウド環境の名前
+  cloud:                      # cloud を選んだタスクの実装を、人が用意したサーバーの Docker で動かす（README「サーバーで動かす」）
+    # provider: docker-host           # 書かなければ cloud のランナーはなく、cloud を選んだタスクは人に返す
+    # docker_host: ssh://agent@my-server   # 鍵で入れる ssh。借りる、払う、鍵を作るのは人
+    # image: agentflow-agent:latest   # サーバーで作ったイメージ（書かなければ local.docker.image と同じ名前）
+    environment: agentflow    # claude.ai/code で人が作るクラウド環境の名前（今は使わない）
     network: limited          # パッケージ取得と GitHub だけ。full にしない
-    require_branch_protection: true  # main を守れないリポジトリでは cloud を選べない
-    allow_bundle_upload: false       # GitHub からだけクローンし、PC の中身は送らない
+    require_branch_protection: true  # main を守れないリポジトリでは cloud を選べない（claude.ai/code 用。今は使わない）
+    allow_bundle_upload: false       # true にすると、タスクのブランチの git の中身をサーバーに送る（cloud のランナーに要る）
     auto_fix: false           # クラウドの PR 自動修正は使わず、上のループで直す
-    max_parallel_sessions: 3
-    max_session_minutes: 90   # 超えたら needs_human にして知らせる
+    max_parallel_sessions: 3  # サーバーで同時に動かす数
+    max_session_minutes: 90   # 1回の上限。超えたら止めて、試行を1回使ったことにする
   local:
     network: limited          # コンテナもパッケージ取得と GitHub だけに出す（34）
     runner: dry-run           # dry-run はプロンプトを記録するだけ。docker で実際にエージェントを動かす

@@ -11,7 +11,7 @@ import { parse } from "yaml";
 import { validateConfig } from "../taskdb/src/config.js";
 import { createTask, transition, type Task } from "../taskdb/src/tasks.js";
 import { runBuilder, type Deps } from "../watcher/src/build.js";
-import { claimWork, tick } from "../watcher/src/index.js";
+import { claimWork, dispatch, tick } from "../watcher/src/index.js";
 import type { AgentReport, Job, Runner, RunResult } from "../watcher/src/runner.js";
 import type { CiJob, CiRunner, CiStepResult } from "../watcher/src/local-ci.js";
 import { runQa, runReview } from "../watcher/src/stages.js";
@@ -270,5 +270,26 @@ test("手元だけ: ci を書くと、コンテナで CI を動かし、失敗�
   assert.equal(ci.jobs.length, 6);
   const saved = await db.query("select state from local_ci where repo = 'hello' and sha = $1", [task.pushed_sha]);
   assert.equal(saved.rows[0]?.state, "success");
+  await db.end();
+});
+
+test("cloud を選んだリポジトリは、cloud のランナーで実装する。書いていなければ人に返す", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { root, cfg } = setup();
+  cfg.execution.repos = { hello: "cloud" };
+  const local = new ReportRunner({ status: "failed", summary: "PC で動いてはいけない" });
+  const cloud = new WriteRunner({ "src/cloud.js": "export const c = 1;\n" });
+  const base = { db, cfg, root, log: () => {}, github: null, runner: local } as Deps;
+
+  const t = await readyTask(db, "サーバーで実装");
+  await dispatch({ ...base, cloud } as Deps, t);
+  const after = await row(db, t.id);
+  assert.equal(after.status, "in_review");
+  assert.equal(local.jobs.length, 0);
+
+  const u = await readyTask(db, "cloud を書いていない");
+  await dispatch(base, u);
+  const held = await row(db, u.id);
+  assert.equal(held.status, "needs_human");
   await db.end();
 });

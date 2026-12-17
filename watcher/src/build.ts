@@ -37,6 +37,7 @@ export interface Deps {
   push?: typeof pushBranch;   // 試験で差し替える
   ci?: CiRunner | null;       // 手元だけのときの CI（docker のランナーで、ci を書いたリポジトリがあるときだけ）
   embedder?: Embedder | null; // memory.search: semantic のときだけ（メモリを意味で探す）
+  cloud?: Runner | null;      // execution.cloud.provider を書いたときだけ（人が用意したサーバーの Docker）
 }
 
 /** 人のリポジトリ（repositories/<名前>）。 */

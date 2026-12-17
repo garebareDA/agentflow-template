@@ -112,6 +112,34 @@ watcher は PC の上で動かします（`npm run watch`）。1つのタスク�
 - 実行中はリースを延ばし続け、延ばせなくなったら（ほかに取られた、人が止めた）コンテナを止める。時間切れも止める
 - 1回ごとの費用を記録し、`limits` の金額の上限を超えたら claim を止める
 
+## サーバーで動かす（cloud のランナー）
+PC では重い、または PC を止めたいときは、実装する役（直しも）を、人が用意したサーバーの Docker で動かせます。サーバーを借りる、払う、ssh の鍵を作るのは人です。watcher と DB、レビュー、QA、push と PR は今までどおり PC で動きます。
+
+1. サーバーに Docker を入れ、PC から鍵で `ssh agent@my-server` できるようにする（docker を動かせるユーザー）
+2. サーバーでエージェントのイメージと、外に出られないネットワーク、出口を用意する
+   ```sh
+   # サーバーで（このテンプレートの runner/ と docker-compose.yml を置いて）
+   docker build -t agentflow-agent --build-arg CLAUDE_CODE_VERSION=<版> runner/
+   docker compose up -d egress
+   ```
+3. `agentflow.yml` に書く
+   ```yaml
+   execution:
+     repos: { my-game: cloud }       # サーバーで実装するリポジトリ（default: cloud なら全部）
+     local: { runner: docker }
+     cloud:
+       provider: docker-host
+       docker_host: ssh://agent@my-server
+       allow_bundle_upload: true     # タスクのブランチの git の中身をサーバーに送ってよい
+   ```
+
+- 送るのは、タスクのブランチの git の中身（bundle）と、プロンプト、AGENTS.md、`.claude/` だけです。PC のほかのファイル、GitHub と DB の接続情報は送りません
+- Claude にログインした情報（`CLAUDE_CODE_OAUTH_TOKEN` か `ANTHROPIC_API_KEY`）は、動かしている間サーバーのコンテナに渡ります。サーバーを使う人を自分だけにしてください
+- エージェントのコミットは bundle で受け取り、送ったコミットから続くときだけ、PC の worktree に早送りで取り込みます。コミットしていない変更が残っていたら取り込まず、やり直します
+- 終わったら、サーバーのコンテナを消します。同時に動かす数は `max_parallel_sessions`、1回の上限は `max_session_minutes`
+- watcher は始めに、サーバーの Docker、イメージ、ネットワークがあるかを確かめ、足りなければ書き出します
+- provider を書かずに cloud を選んだタスクは、needs_human で人に返します
+
 ## Linear のチケットを取り込む
 自分に付けた Linear のチケットを、watcher がタスクにします。手元だけのリポジトリでも、GitHub のリポジトリでも使えます。
 
@@ -349,5 +377,3 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `stacks/` | Web と Unity 用の ci.yml、release.yml、AGENTS.md への追記、product.md のひな形 |
 | `scripts/` | 手元で動かす準備（`local-env.sh`、`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、マイグレーション（`db-migrate.sh`）、バックアップ、DB の試験 |
 
-## まだ作っていないもの
-- cloud のランナー

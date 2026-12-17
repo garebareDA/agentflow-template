@@ -131,6 +131,9 @@ export interface AgentflowConfig {
     default: ExecMode;
     repos: Record<string, ExecMode>;
     cloud: {
+      provider?: "docker-host";   // cloud のランナー。人が用意したサーバーの Docker で動かす（README）
+      docker_host?: string;       // ssh://user@host
+      image?: string;             // サーバーのイメージ（書かなければ local.docker.image と同じ名前）
       environment: string;
       network: string;
       require_branch_protection: boolean;
@@ -309,6 +312,7 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   if (c.execution?.local && !["dry-run", "docker"].includes(c.execution.local.runner)) {
     problems.push("execution.local.runner は dry-run か docker");
   }
+  problems.push(...cloudProblems(c));
   if (c.execution?.cloud?.auto_fix) problems.push("execution.cloud.auto_fix は使わない（返信があなたの名前で付く）");
   if ((c.approvals?.human_required ?? []).includes("merge")) {
     // マージは承認の種類ではなく、常に人がする
@@ -322,6 +326,26 @@ export function validateConfig(raw: unknown): AgentflowConfig {
 export function loadConfig(path = process.env.AGENTFLOW_CONFIG ?? "agentflow.yml"): AgentflowConfig {
   const text = readFileSync(path, "utf8");
   return validateConfig(parse(text));
+}
+
+function cloudProblems(c: AgentflowConfig): string[] {
+  const cl = c.execution?.cloud as AgentflowConfig["execution"]["cloud"] | undefined;
+  if (!cl || cl.provider === undefined || cl.provider === null) return [];
+  const out: string[] = [];
+  if (cl.provider !== "docker-host") out.push("execution.cloud.provider は docker-host");
+  if (typeof cl.docker_host !== "string" || !/^ssh:\/\/[A-Za-z0-9._-]+@[A-Za-z0-9.-]+(:[0-9]{1,5})?$/.test(cl.docker_host)) {
+    out.push("execution.cloud.docker_host は ssh://ユーザー@ホスト（鍵で入れるようにしておく）");
+  }
+  if (cl.image !== undefined && (typeof cl.image !== "string" || !/^[a-z0-9][a-z0-9._\/:@-]{0,200}$/.test(cl.image))) {
+    out.push("execution.cloud.image はイメージの名前");
+  }
+  if (cl.allow_bundle_upload !== true) {
+    out.push("cloud のランナーはリポジトリの中身（git の bundle）をサーバーに送る。送ってよければ execution.cloud.allow_bundle_upload: true");
+  }
+  if (c.execution?.local?.runner !== "docker") out.push("cloud のランナーを使うときは execution.local.runner も docker にする");
+  if (!(cl.max_parallel_sessions >= 1)) out.push("execution.cloud.max_parallel_sessions は 1 以上");
+  if (!(cl.max_session_minutes >= 1)) out.push("execution.cloud.max_session_minutes は 1 以上");
+  return out;
 }
 
 function memorySearchProblems(m: AgentflowConfig["memory"] | undefined): string[] {
