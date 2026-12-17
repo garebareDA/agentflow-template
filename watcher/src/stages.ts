@@ -13,6 +13,7 @@ import { commonDirOf, ensureWorktree, git } from "./git.js";
 import { parseRemote } from "./git.js";
 import { browserTarget } from "./browser-qa.js";
 import { buildPrompt } from "./prompt.js";
+import { proposedMemories, settleMemories } from "./proposals.js";
 import { ciState, qaDecision, reviewDecision } from "./rules.js";
 import type { AgentReport, Role } from "./runner.js";
 
@@ -143,7 +144,8 @@ export async function runReview(d: Deps, task: Task): Promise<void> {
   const diff = (await git(wt.path, ["diff", `${task.base_sha}...HEAD`])).slice(0, MAX_DIFF_CHARS);
   const criteria = await criteriaFor(d.db, task.id);
   // レビュアーには差分と受け入れ条件だけを渡す。PR の説明は渡さない（12）
-  const prompt = buildPrompt({ role: "reviewer", task, criteria, memories: [], branch: task.branch!, diff });
+  const proposed = d.cfg.memory.enabled ? await proposedMemories(d.db, task.id) : [];
+  const prompt = buildPrompt({ role: "reviewer", task, criteria, memories: [], branch: task.branch!, diff, proposedMemories: proposed });
   const { j, report } = await runAgent(d, task, ctx, "reviewer", prompt, wt.path);
   if (j.next === "stop") return;
   if (j.next !== "check" || !report) return release(d, task, ctx.version);   // 次の周回でやり直す
@@ -167,6 +169,11 @@ export async function runReview(d: Deps, task: Task): Promise<void> {
   });
   if (next === "qa") {
     await transition(d.db, task.id, ctx.version, d.cfg.qa.enabled ? "qa" : "approved", ACTOR, "レビュー通過");
+    if (proposed.length) {
+      // 書いた役（builder）とは別の役として、レビュアーがこのタスクのメモリを通す
+      const s = await settleMemories(d, task.id, "reviewer", report.memory_rejects ?? []);
+      d.log(`${task.id}: メモリ ${s.approved} 件を使えるようにし、${s.retired} 件を入れなかった`);
+    }
     if (!d.cfg.qa.enabled) await announceApproved(d, task);
   } else {
     await backToFix(d, task, ctx.version, `レビューの指摘 ${items.length} 件`);
