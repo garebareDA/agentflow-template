@@ -13,6 +13,7 @@ import { createTask, transition, type Task } from "../taskdb/src/tasks.js";
 import { runBuilder, type Deps } from "../watcher/src/build.js";
 import { claimWork, tick } from "../watcher/src/index.js";
 import type { AgentReport, Job, Runner, RunResult } from "../watcher/src/runner.js";
+import type { CiJob, CiRunner, CiStepResult } from "../watcher/src/local-ci.js";
 import { runQa, runReview } from "../watcher/src/stages.js";
 import { syncLocal } from "../watcher/src/sync.js";
 
@@ -217,5 +218,57 @@ test("手元だけ: watcher の周回だけで、タスクが approved まで進
   await tick(d);
   assert.equal((await row(db, t.id)).status, "merged");
   assert.equal(readFileSync(join(human, "src", "mul.js"), "utf8").includes("mul"), true);
+  await db.end();
+});
+
+/** 手元の CI の代わり。fail が true の間は npm test を失敗させる。 */
+class FakeCi implements CiRunner {
+  jobs: CiJob[] = [];
+  fail = true;
+  async step(job: CiJob): Promise<CiStepResult> {
+    this.jobs.push(job);
+    const bad = this.fail && job.command === "npm test";
+    return { exitCode: bad ? 1 : 0, timedOut: false, stopped: false, log: bad ? "1 failing: add" : "ok" };
+  }
+}
+
+test("手元だけ: ci を書くと、コンテナで CI を動かし、失敗は指摘として書いた役に戻す", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { root, cfg } = setup();
+  cfg.repositories[0]!.ci = { install: "npm ci", commands: ["npm run lint", "npm test"] };
+  const ci = new FakeCi();
+  const base = { db, cfg, root, log: () => {}, github: null, ci };
+
+  const t = await readyTask(db, "CI つき");
+  await runBuilder({ ...base, runner: new WriteRunner({ "src/ci.js": "export const x = 1;\n" }) } as Deps, t);
+  let task = await row(db, t.id);
+  assert.equal(task.status, "in_review");
+
+  const reviewer = new ReportRunner({ status: "done", summary: "", verdict: "approve", items: [] });
+  await runReview({ ...base, runner: reviewer } as Deps, task);
+  task = await row(db, t.id);
+  assert.equal(task.status, "in_progress");
+  assert.equal(reviewer.jobs.length, 0);   // CI が落ちたらレビュアーは動かない
+  assert.deepEqual(ci.jobs.map((j) => [j.command, j.network === "none" ? "none" : j.network.network]),
+    [["npm ci", "agentflow-packages"], ["npm run lint", "none"], ["npm test", "none"]]);
+  const items = await db.query<{ body: string }>("select body from review_items where task_id = $1 and source = 'ci'", [t.id]);
+  assert.equal(items.rowCount, 1);
+  assert.match(items.rows[0]!.body, /npm test.*終了コード 1[\s\S]*1 failing/);
+
+  // 直したら通る。同じコミットの CI は二度動かさない
+  ci.fail = false;
+  await db.query("update tasks set assignee = 'builder', assignee_type = 'agent' where id = $1", [t.id]);
+  await runBuilder({ ...base, runner: new WriteRunner({ "src/ci.js": "export const x = 2;\n" }) } as Deps, await row(db, t.id));
+  task = await row(db, t.id);
+  await runReview({ ...base, runner: reviewer } as Deps, task);
+  task = await row(db, t.id);
+  assert.equal(task.status, "qa");
+  assert.equal(ci.jobs.length, 6);
+  assert.equal(ci.jobs[5]!.worktree, reviewer.jobs[0]!.worktree);   // CI とレビューは同じ worktree
+  await runQa({ ...base, runner: new ReportRunner({ status: "done", summary: "", passed: [0] }) } as Deps, task);
+  assert.equal((await row(db, t.id)).status, "approved");
+  assert.equal(ci.jobs.length, 6);
+  const saved = await db.query("select state from local_ci where repo = 'hello' and sha = $1", [task.pushed_sha]);
+  assert.equal(saved.rows[0]?.state, "success");
   await db.end();
 });

@@ -104,3 +104,18 @@ test("schedule と file_change のトリガーを確かめる", () => {
   );
   assert.throws(() => validateConfig(dup), /重なって/);
 });
+
+test("手元だけのときの CI は remote のないリポジトリに、コマンドの一覧で書く", () => {
+  const ok = base();
+  ok.repositories = [{ name: "hello", stack: "web", ci: { install: "npm ci", commands: ["npm test"], timeout_minutes: 10 } }];
+  assert.equal(validateConfig(ok).repositories[0]!.ci!.commands[0], "npm test");
+  const remote = base();
+  remote.repositories = [{ name: "w", stack: "web", remote: "git@github.com:a/w.git", ci: { commands: ["npm test"] } }];
+  assert.throws(() => validateConfig(remote), /remote のないリポジトリだけ/);
+  const empty = base();
+  empty.repositories = [{ name: "hello", stack: "web", ci: { commands: [] } }];
+  assert.throws(() => validateConfig(empty), /commands/);
+  const long = base();
+  long.repositories = [{ name: "hello", stack: "web", ci: { commands: ["npm test"], timeout_minutes: 999 } }];
+  assert.throws(() => validateConfig(long), /timeout_minutes/);
+});

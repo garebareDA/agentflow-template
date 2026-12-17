@@ -19,6 +19,13 @@ export interface RepoConfig {
     port?: number;           // サーバーが聞くポート。PC の 127.0.0.1 の同じポートだけに見せる
     path?: string;           // 最初に開くパス
   };
+  /** 手元だけのときの CI（remote のないリポジトリだけ）。コンテナの中で、ネットワークなしに順に動かす */
+  ci?: {
+    commands: string[];      // 例: ["npm test"]。どれかが失敗したら、指摘として書いた役に戻す
+    install?: string;        // 依存パッケージを入れるコマンド。パッケージの置き場だけに出られるネットワークで動かす
+    image?: string;          // 既定は execution.local.docker.image
+    timeout_minutes?: number; // コマンド1つの上限（既定 20）
+  };
 }
 
 export interface AgentflowConfig {
@@ -134,6 +141,8 @@ export interface AgentflowConfig {
         image?: string;
         internal_network?: string;
         proxy_url?: string;
+        packages_network?: string;    // 手元の CI で依存パッケージを入れるときのネットワーク
+        packages_proxy_url?: string;  // その出口（パッケージの置き場だけ通す）
         memory?: string;
         cpus?: string;
       };
@@ -188,6 +197,7 @@ export function validateConfig(raw: unknown): AgentflowConfig {
         if (q.path !== undefined && (typeof q.path !== "string" || !/^\/[^\s]*$/.test(q.path) || q.path.startsWith("//"))) problems.push(`repositories.${r.name}.qa.path は / で始まるパス`);
       }
     }
+    if (r.ci !== undefined) problems.push(...ciProblems(r));
   }
   const triggerNames = new Set<string>();
   for (const t of c.triggers ?? []) {
@@ -297,6 +307,22 @@ export function loadConfig(path = process.env.AGENTFLOW_CONFIG ?? "agentflow.yml
   return validateConfig(parse(text));
 }
 
+function ciProblems(r: RepoConfig): string[] {
+  const out: string[] = [];
+  const c = r.ci as Record<string, unknown> | null;
+  const w = `repositories.${r.name}.ci`;
+  if (r.remote !== undefined) out.push(`${w} は remote のないリポジトリだけに書く（GitHub のリポジトリは GitHub の CI を見る）`);
+  if (!c || typeof c !== "object") return [...out, `${w} は commands などを持つ表にする`];
+  const str = (v: unknown) => typeof v === "string" && v.trim().length > 0 && v.length <= 2000;
+  if (!Array.isArray(c.commands) || !c.commands.length || !c.commands.every(str)) out.push(`${w}.commands は動かすコマンドの一覧（1つ以上）`);
+  if (c.install !== undefined && !str(c.install)) out.push(`${w}.install はコマンドの文`);
+  if (c.image !== undefined && (typeof c.image !== "string" || !/^[a-z0-9][a-z0-9._/:@-]*$/i.test(c.image))) out.push(`${w}.image はイメージの名前`);
+  if (c.timeout_minutes !== undefined && (!Number.isInteger(c.timeout_minutes) || (c.timeout_minutes as number) < 1 || (c.timeout_minutes as number) > 180)) {
+    out.push(`${w}.timeout_minutes は 1 から 180 の整数`);
+  }
+  return out;
+}
+
 /** remote のないリポジトリは、手元だけで回す（GitHub を使わない）。 */
 export function isLocalRepo(repo: RepoConfig): boolean {
   return !repo.remote;
@@ -314,6 +340,8 @@ export function dockerSettings(cfg: AgentflowConfig) {
     image: d.image ?? "agentflow-agent:latest",
     internalNetwork: d.internal_network ?? "agentflow-agents",
     proxyUrl: d.proxy_url ?? "http://agentflow-egress:3128",
+    packagesNetwork: d.packages_network ?? "agentflow-packages",
+    packagesProxyUrl: d.packages_proxy_url ?? "http://agentflow-packages:3128",
     memory: d.memory ?? "4g",
     cpus: d.cpus ?? "2",
     maxRunMinutes: cfg.execution.local.max_run_minutes ?? 60,
