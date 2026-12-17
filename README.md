@@ -248,6 +248,14 @@ npm run af-admin -- approve --request 12 --by <自分>
 - 親タスクは needs_human になり、承認待ちを見るよう書き残す。分けられなかったときは、プランナーが決めてほしいことを書く
 - Linear のチケットは、今はタイトルだけを材料に渡す
 
+## リリースする（人だけ）
+`release.yml` は手動実行だけで、実行の前に人の承認を確かめます。承認は、人だけが持つ鍵で「このリポジトリの、このコミットを、このタスクとして出してよい」に署名したものです。エージェントには鍵を渡さないので、エージェントが release.yml を動かしても止まります。
+
+1. 鍵を作る（1回だけ）: `npm run af-admin -- release key`。秘密鍵は `~/.config/agentflow/` に置かれる。表示された公開鍵を、リリースする各リポジトリの `.github/agentflow-release.pub` に置いてコミットする
+2. タスクが merged になったら承認する: `npm run af-admin -- release approve --task <id> --by <自分>`。今の既定のブランチの先頭に、24 時間（`--hours`）の期限つきで署名し、`gh workflow run` のコマンドを出す
+3. そのコマンドを自分で動かす。release.yml は署名、リポジトリ、タスク、コミット、期限を確かめてから動く。承認の後に main が進んでいたら止まるので、承認し直す
+4. 出したら記録する: `npm run af-admin -- release done --task <id> --by <自分>`（released になる）
+
 ## コマンド
 エージェント用（`agentflow`）:
 - `task create | list | claim | heartbeat | move`（`npm run af -- ...` で `.env` を読んで動く）
@@ -263,6 +271,7 @@ MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | 
 - `tests lock`: main で失敗することを確かめた受け入れテストを固定（ハッシュを記録）
 - `review add`: 手元だけのとき、人のレビューの指摘を足して直しに戻す
 - `task merged`: 手元でスカッシュなどでマージしたときに merged と記録する
+- `release key | approve | done`: リリースの鍵、承認の署名、released の記録
 - `settings sync`: agentflow.yml を DB に同期（人のコミットのときだけ）
 
 ## テスト
@@ -293,5 +302,4 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 - cloud のランナー
 - 手元だけのときの CI（今は qa がコンテナの中でテストを動かす）と、コンテナの中での依存パッケージの取得
 - GitHub と一緒に使うときも、手元と同じように写しから worktree を作る（今は repositories/<名前> の .git をコンテナに渡す。config と hooks は読み取り専用）
-- release.yml の承認チェック
 - メモリのベクトル検索（今は全文検索）

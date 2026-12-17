@@ -68,7 +68,7 @@ merge:
   max_diff_lines: 400        # 超えたら分けるよう提案する
   audit_bot_merges: daily    # ボットによるマージがないか毎日確かめる（32）
 
-protected_paths: [.github/workflows/, taskdb/migrations/, docs/product.md, AGENTS.md, agentflow.yml, .claude/, tests/acceptance/]
+protected_paths: [.github/workflows/, .github/agentflow-release.pub, taskdb/migrations/, docs/product.md, AGENTS.md, agentflow.yml, .claude/, tests/acceptance/]
 
 dependencies:                # 依存パッケージの追加と更新（28）
   require_human: true        # 人が承認するまで PR にしない

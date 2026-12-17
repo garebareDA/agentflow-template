@@ -3,13 +3,14 @@
 // HUMAN_DATABASE_URL はエージェントのコンテナにもクラウドにも渡さない。
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { loadConfig } from "../src/config.js";
 import { pool, withTx } from "../src/db.js";
 import { newId } from "../src/ids.js";
 import { decideRequest } from "../src/approvals.js";
+import { DEFAULT_KEY, PUBLIC_KEY_PATH, generateReleaseKey, publicKeyOf, signApproval } from "../src/release.js";
 import { logEvent } from "../src/tasks.js";
 import { args, need, print } from "../src/args.js";
 
@@ -28,6 +29,11 @@ const HELP = `agentflow-admin <command>
   tests lock --task <id> --idx <n> --repo-dir <パス> --by <GitHub ID>
                                             受け入れテストのハッシュを固定する（実装前の main で失敗したものだけ、31）
   settings sync                             agentflow.yml を DB に同期する（人のコミットからだけ、10）
+  release key [--key <パス>]                リリースの承認に使う鍵を作る（あれば公開鍵を出す）。公開鍵は各リポジトリの
+                                            .github/agentflow-release.pub に置く
+  release approve --task <id> --by <GitHub ID> [--sha <コミット>] [--hours 24] [--key <パス>]
+                                            merged のタスクのリリースを承認し、release.yml に渡す署名を出す（G2）
+  release done --task <id> --by <GitHub ID> リリースしたタスクを released にする
 `;
 
 async function main(): Promise<void> {
@@ -136,6 +142,40 @@ async function main(): Promise<void> {
           [task, String(idx), need(a, "by")]);
       });
       print({ locked: `${task}#${idx}`, sha256: hash });
+    } else if (group === "release" && cmd === "key") {
+      const key = typeof a.flags.key === "string" ? a.flags.key : DEFAULT_KEY;
+      const pub = existsSync(key) ? publicKeyOf(key) : generateReleaseKey(key);
+      process.stdout.write(`秘密鍵: ${key}（このPCだけに置く。Git やコンテナには入れない）\n` +
+        `次の公開鍵を、リリースする各リポジトリの ${PUBLIC_KEY_PATH} に置いてコミットする:\n\n${pub}`);
+    } else if (group === "release" && cmd === "approve") {
+      const task = need(a, "task");
+      const by = need(a, "by");
+      const key = typeof a.flags.key === "string" ? a.flags.key : DEFAULT_KEY;
+      const t = (await db.query<{ repo: string; status: string }>("select repo, status from tasks where id = $1", [task])).rows[0];
+      if (!t) throw new Error(`タスク ${task} がない`);
+      if (t.status !== "merged") throw new Error(`リリースを承認できるのは merged のタスクだけ（今は ${t.status}）`);
+      const repo = cfg.repositories.find((r) => r.name === t.repo);
+      if (!repo?.remote) throw new Error("手元だけのリポジトリには release.yml がないので、承認は要らない。出したら release done で記録する");
+      const m = /github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(repo.remote);
+      if (!m) throw new Error(`GitHub の remote として読めない: ${repo.remote}`);
+      const [owner, name] = [m[1]!, m[2]!];
+      const branch = repo.default_branch ?? "main";
+      const sha = typeof a.flags.sha === "string" ? a.flags.sha : execFileSync("git",
+        ["-C", join("repositories", repo.name), "ls-remote", "origin", `refs/heads/${branch}`]).toString().split("\t")[0]!.trim();
+      const hours = typeof a.flags.hours === "string" ? Number(a.flags.hours) : 24;
+      if (!(hours > 0 && hours <= 168)) throw new Error("--hours は 1 から 168");
+      const approval = signApproval({ repo: `${owner}/${name}`, task, sha, by, exp: Date.now() / 1000 + hours * 3600 }, key);
+      await db.query("insert into approvals (task_id, kind, target, approved_by) values ($1, 'release', $2, $3)", [task, sha, by]);
+      process.stdout.write(`${owner}/${name} の ${branch}（${sha.slice(0, 12)}）を、${hours} 時間のうちに出してよいと署名した。\n` +
+        `release.yml を自分で動かす（エージェントは動かさない）:\n\n` +
+        `  gh workflow run release.yml --repo ${owner}/${name} --ref ${branch} -f task_id=${task} -f approval=${approval}\n`);
+    } else if (group === "release" && cmd === "done") {
+      const task = need(a, "task");
+      const by = need(a, "by");
+      const r = await db.query("update tasks set status = 'released' where id = $1 and status = 'merged' returning id", [task]);
+      if ((r.rowCount ?? 0) === 0) throw new Error("merged のタスクだけ released にできる");
+      await logEvent(db, task, by, "merged", "released", "released (recorded by hand)");
+      print({ released: task });
     } else if (group === "settings" && cmd === "sync") {
       const commit = humanCommit("agentflow.yml", cfg.watcher.bot_logins);
       const doc = parse(readFileSync("agentflow.yml", "utf8")) as Record<string, unknown>;
