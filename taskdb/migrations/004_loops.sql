@@ -4,7 +4,8 @@
 alter table tasks add column qa_sha text;                          -- QA が通ったときの PR の先頭
 alter table tasks add column waiting_human boolean not null default false;  -- manual の条件の確認待ちなど
 alter table tasks add column merged_by text;                       -- マージした GitHub ID（watcher が記録）
-create unique index tasks_repo_source on tasks (repo, source) where source is not null;
+-- 同じ Issue から二度タスクを作らない（cli や mcp の source は重なってよい）
+create unique index tasks_repo_issue on tasks (repo, source) where source like 'github_issue#%';
 
 -- GitHub をどこまで読んだか
 create table github_cursor (
