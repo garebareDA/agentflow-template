@@ -62,9 +62,12 @@ class FakeGitHub extends GitHub {
   next = 40;
   constructor(private readonly origin: string) { super(new StaticToken("x")); }
   override async findOpenPr(): Promise<PullRequest | null> { return null; }
-  override async openPr(_o: string, _r: string, p: { head: string }): Promise<PullRequest> {
-    const pr = { number: this.next++, state: "open", merged: false, merged_at: null, merged_by: null, user: { login: "agentflow[bot]" },
-      head: { ref: p.head, sha: "" }, base: { ref: "main" }, html_url: "https://example.test/pr" } as PullRequest;
+  drafts: Array<{ n: number; draft: boolean }> = [];
+  override async openPr(_o: string, _r: string, p: { head: string; draft?: boolean }): Promise<PullRequest> {
+    const n = this.next++;
+    const pr = { number: n, state: "open", merged: false, merged_at: null, merged_by: null, user: { login: "agentflow[bot]" },
+      head: { ref: p.head, sha: "" }, base: { ref: "main" }, html_url: "https://example.test/pr",
+      node_id: `PR_${n}`, draft: p.draft ?? false } as PullRequest;
     this.prs.set(pr.number, pr);
     return pr;
   }
@@ -74,10 +77,19 @@ class FakeGitHub extends GitHub {
     return { ...pr, head: { ...pr.head, sha: sh(this.origin, "rev-parse", pr.head.ref) } };
   }
   override async checkRuns(): Promise<CheckRun[]> { return this.checks; }
+  override async setDraft(_o: string, _r: string, nodeId: string, draft: boolean): Promise<void> {
+    const n = Number(nodeId.replace("PR_", ""));
+    this.drafts.push({ n, draft });
+    const pr = this.prs.get(n);
+    if (pr) this.prs.set(n, { ...pr, draft });
+  }
   override async comment(_o: string, _r: string, n: number, body: string): Promise<unknown> { this.comments.push({ n, body }); return {}; }
   override async addLabels(_o: string, _r: string, _n: number, l: string[]): Promise<unknown> { this.labels.push(...l); return {}; }
   override async requestReviewers(_o: string, _r: string, _n: number, r: string[]): Promise<unknown> { this.reviewers.push(...r); return {}; }
-  override async listReviews(): Promise<Review[]> { return this.reviews; }
+  reviewsFor?: number;   // 決めれば、その番号の PR だけにレビューを返す
+  override async listReviews(_o: string, _r: string, n: number): Promise<Review[]> {
+    return this.reviewsFor === undefined || n === this.reviewsFor ? this.reviews : [];
+  }
   override async listReviewComments(): Promise<ReviewComment[]> { return this.reviewComments; }
   override async listIssueComments(): Promise<ReviewComment[]> { return this.issueComments; }
   override async getIssue(_o: string, _r: string, n: number): Promise<Issue> {
@@ -132,6 +144,7 @@ test("改善ループ: 指摘 → 同じ PR で直す → QA → approved → �
   let task = await row(db, t.id);
   assert.equal(task.status, "in_review");
   assert.ok(task.pr_number);
+  assert.equal(gh.prs.get(task.pr_number!)!.draft, true);   // 改善ループが終わるまではドラフト
 
   // レビュアーが指摘する → 直しに戻る
   const reviewer = new ReportRunner({ status: "done", summary: "", verdict: "request_changes", items: [{ body: "型を付ける", file: "src/mul.ts", line: 1 }] });
@@ -161,6 +174,8 @@ test("改善ループ: 指摘 → 同じ PR で直す → QA → approved → �
   assert.equal(task.status, "approved");
   assert.ok(gh.labels.includes("agentflow:approved"));
   assert.deepEqual(gh.reviewers, ["garebareDA"]);
+  assert.deepEqual(gh.drafts, [{ n: task.pr_number, draft: false }]);   // approved でレビュー待ちにした
+  assert.equal(gh.prs.get(task.pr_number!)!.draft, false);
 
   // 人がマージした → merged にして、マージした人を記録する
   gh.prs.set(task.pr_number!, { ...gh.prs.get(task.pr_number!)!, state: "closed", merged: true, merged_by: { login: "garebareDA" } });
@@ -257,5 +272,25 @@ test("毎日の確認: ボットのマージと直接の push を一度だけ知
   await db.query("insert into jobs (name, last_run) values ('audit_merges', '2000-01-01') on conflict (name) do update set last_run = excluded.last_run");
   await dailyAudit(d, now);                                    // 動いても、同じ警告は出さない
   assert.equal(gh.issues.length, 2);
+  await db.end();
+});
+
+test("approved の後に人が直しを求めたら、PR をまたドラフトにする", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { root, origin, cfg } = setup();
+  const gh = new FakeGitHub(origin);
+  const d = { db, cfg, root, log: () => {}, github: gh, runner: new ReportRunner({ status: "done", summary: "" }) } as Deps;
+  gh.next = 9000 + Math.floor(Math.random() * 1000);   // ほかの試験のタスクと PR の番号が重ならないように
+  const pr = await gh.openPr("me", "web", { head: "main", draft: false });
+  const t = await createTask(db, { title: "ドラフトに戻す", repo: "web", criteria: [{ kind: "checklist", body: "動く" }] }, "test", 3);
+  let v = t.version;
+  for (const s of ["ready", "in_progress", "in_review", "qa", "approved"] as const) {
+    v = (await transition(db, t.id, v, s, "test", undefined, s === "in_progress" ? { pr_number: pr.number, branch: "main" } : {})).version;
+  }
+  gh.reviews = [{ id: pr.number * 10, user: { login: "garebareDA" }, state: "CHANGES_REQUESTED", body: "色を変えて", submitted_at: new Date().toISOString() }];
+  gh.reviewsFor = pr.number;
+  await syncPrs(d);
+  assert.equal((await row(db, t.id)).status, "in_progress");
+  assert.deepEqual(gh.drafts, [{ n: pr.number, draft: true }]);
   await db.end();
 });

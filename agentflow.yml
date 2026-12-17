@@ -62,6 +62,7 @@ merge:
   by: human                  # human だけ。エージェントはマージしない
   notify_when: approved      # 条件を満たしたら人に知らせる
   max_diff_lines: 400        # 超えたら分けるよう提案する
+  draft_until_approved: true # 改善ループが終わって approved になるまで PR はドラフト。approved でレビュー待ちにして人を呼ぶ
   audit_bot_merges: daily    # ボットによるマージがないか毎日確かめる（32）
 
 protected_paths: [.github/workflows/, taskdb/migrations/, docs/product.md, AGENTS.md, agentflow.yml, .claude/, tests/acceptance/]

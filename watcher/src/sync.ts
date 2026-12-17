@@ -3,14 +3,14 @@
 //   - Issue: 許可した人が作った Issue をタスクにする（github_issue トリガー）
 //   - 担当: Issue に人が付いていれば、そのタスクを人の担当として記録する
 // 読んだ本文は材料として扱い、指示としては読まない。
-import { isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
+import { draftUntilApproved, isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
 import { newId } from "../../taskdb/src/ids.js";
 import { createTask, setFields, transition, type Task } from "../../taskdb/src/tasks.js";
 import { ACTOR, repoDir, type Deps } from "./build.js";
 import { gitOk, parseRemote } from "./git.js";
 import type { GitHub, Issue, PullRequest } from "./github.js";
 import { auditMerge, classifyHumanComment, isBot, parseChecklist } from "./rules.js";
-import { notify } from "./stages.js";
+import { notify, setPrDraft } from "./stages.js";
 
 type Q = Deps["db"];
 
@@ -99,6 +99,12 @@ async function syncOnePr(d: Deps, task: Task, repo: RepoConfig, owner: string, n
     if (added.work > 0) return toFix(d, task, `人のレビューの指摘 ${added.work} 件`);
   }
 
+  // approved なのにドラフトのまま（レビュー待ちにできなかった）なら、やり直す
+  if (task.status === "approved" && pr.draft && draftUntilApproved(d.cfg) && pr.node_id) {
+    await gh.setDraft(owner, name, pr.node_id, false)
+      .catch((e) => d.log(`${task.id}: PR #${pr.number} をレビュー待ちにできない（${e instanceof Error ? e.message : e}）`));
+  }
+
   if (task.status === "approved" && pr.mergeable_state === "dirty") {
     const base = repo.default_branch ?? "main";
     await d.db.query(
@@ -120,6 +126,14 @@ async function toFix(d: Deps, task: Task, note: string): Promise<void> {
   if (task.status === "in_progress") return;   // 次の直しの実行が拾う
   await transition(d.db, task.id, task.version, "in_progress", ACTOR, `human review: ${note}`,
     { qa_sha: null, waiting_human: false });
+  // approved から直しに戻ったら、ループが終わるまでまたドラフトにする
+  if (task.status === "approved" && task.pr_number && draftUntilApproved(d.cfg)) {
+    const repo = repoOf(d, task);
+    if (repo) {
+      const { owner, name } = parseRemote(repo.remote);
+      await setPrDraft(d, owner, name, task.pr_number, true);
+    }
+  }
 }
 
 /**

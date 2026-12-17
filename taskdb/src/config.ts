@@ -61,7 +61,11 @@ export interface AgentflowConfig {
     reply_on_github: boolean;
     resolve_threads: boolean;
   };
-  merge: { by: "human"; notify_when: string; max_diff_lines: number; audit_bot_merges: string };
+  merge: {
+    by: "human"; notify_when: string; max_diff_lines: number; audit_bot_merges: string;
+    /** 改善ループ（CI、レビュー、QA、直し）が終わって approved になるまで、PR をドラフトにしておく（既定 true） */
+    draft_until_approved?: boolean;
+  };
   protected_paths: string[];
   dependencies: { require_human: boolean; install_scripts: boolean; files: string[] };
   database: { agent_role: string; human_role: string };
@@ -149,6 +153,9 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   const c = raw as AgentflowConfig;
   const problems: string[] = [];
 
+  if (c.merge?.draft_until_approved !== undefined && typeof c.merge.draft_until_approved !== "boolean") {
+    problems.push("merge.draft_until_approved は true か false");
+  }
   if (c.merge?.by !== "human") problems.push("merge.by は human しか受け付けない（エージェントはマージしない）");
   if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
   for (const r of c.repositories ?? []) {
@@ -263,3 +270,6 @@ export function dockerSettings(cfg: AgentflowConfig) {
     worktreesDir: cfg.execution.local.worktrees_dir ?? ".worktrees",
   };
 }
+
+/** approved になるまで PR をドラフトにしておくか（書かなければ true）。 */
+export const draftUntilApproved = (c: AgentflowConfig): boolean => c.merge.draft_until_approved !== false;

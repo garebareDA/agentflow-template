@@ -106,6 +106,8 @@ export interface PullRequest {
   head: { ref: string; sha: string };
   base: { ref: string };
   html_url: string;
+  node_id?: string;
+  draft?: boolean;
   mergeable_state?: string;
   updated_at?: string;
 }
@@ -142,8 +144,18 @@ export class GitHub {
     return list[0] ?? null;
   }
 
-  openPr(owner: string, repo: string, p: { title: string; head: string; base: string; body: string }): Promise<PullRequest> {
-    return this.request(owner, repo, "POST", `/repos/${owner}/${repo}/pulls`, { ...p, draft: false });
+  openPr(owner: string, repo: string, p: { title: string; head: string; base: string; body: string; draft?: boolean }): Promise<PullRequest> {
+    return this.request(owner, repo, "POST", `/repos/${owner}/${repo}/pulls`, { ...p, draft: p.draft ?? false });
+  }
+
+  /** ドラフトとレビュー待ちの切り替え。REST にはないので GraphQL で書く。 */
+  async setDraft(owner: string, repo: string, nodeId: string, draft: boolean): Promise<void> {
+    const mutation = draft
+      ? "mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } } }"
+      : "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }";
+    const r = await this.request<{ errors?: Array<{ message: string }> }>(owner, repo, "POST", "/graphql",
+      { query: mutation, variables: { id: nodeId } });
+    if (r?.errors?.length) throw new Error(`GitHub GraphQL: ${r.errors.map((e) => e.message).join(" / ")}`);
   }
 
   getPr(owner: string, repo: string, n: number): Promise<PullRequest> {

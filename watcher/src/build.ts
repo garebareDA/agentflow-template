@@ -2,7 +2,7 @@
 // push と PR を出す。push と PR は watcher だけがする（エージェントはトークンを持たない）。
 import { join, resolve } from "node:path";
 import type pg from "pg";
-import { dockerSettings, isLocalRepo, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
+import { dockerSettings, draftUntilApproved, isLocalRepo, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
 import { branchName } from "../../taskdb/src/ids.js";
 import { fitToBudget, scopesForTask, searchMemories } from "../../taskdb/src/memory.js";
 import {
@@ -185,6 +185,8 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     const pr = existing ?? await d.github.openPr(owner, name, {
       title: `[agentflow] ${task.title}`, head: branch, base: baseBranch,
       body: prBody(task, criteria, result.report?.summary ?? ""),
+      // 改善ループが終わるまではドラフト。approved で watcher がレビュー待ちにする
+      draft: draftUntilApproved(cfg),
     });
     prNumber = pr.number;
     await d.github.addLabels(owner, name, pr.number, ["agentflow"]).catch(() => undefined);
