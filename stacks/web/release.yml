@@ -1,0 +1,19 @@
+# 手動実行だけ（G2）。実行前に approvals 表に人の承認があるか確かめる。
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: リリースするタスクの ID
+        required: true
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 人の承認を確かめる
+        run: echo "TODO: approvals 表で kind=release の承認を確かめる（これから作る）" && exit 1
+      - name: デプロイ
+        run: echo "TODO: デプロイ先に合わせて書く"

@@ -1,0 +1,223 @@
+// タスクの操作。状態の遷移の正しさは DB 側（002_rules.sql）でも確かめる。
+import type pg from "pg";
+import { newId } from "./ids.js";
+
+export type Status =
+  | "proposed"
+  | "ready"
+  | "in_progress"
+  | "in_review"
+  | "qa"
+  | "approved"
+  | "merged"
+  | "released"
+  | "needs_human";
+
+export interface Task {
+  id: string;
+  title: string;
+  repo: string;
+  source: string | null;
+  status: Status;
+  priority: number;
+  due_on: string | null;
+  assignee: string | null;
+  assignee_type: "agent" | "human" | null;
+  lease_until: Date | null;
+  attempts: number;
+  runs: number;
+  pr_number: number | null;
+  worktree: string | null;
+  exec_mode: "local" | "cloud" | null;
+  cloud_session: string | null;
+  improve_round: number;
+  parent_task: string | null;
+  depth: number;
+  has_external_input: boolean;
+  built_by: string | null;
+  version: number;
+}
+
+export interface Criterion {
+  kind: "checklist" | "test" | "manual";
+  body: string;
+  origin?: "written" | "agent_added" | "rewrite";
+}
+
+export interface NewTask {
+  title: string;
+  repo: string;
+  source?: string;
+  priority?: number;
+  dueOn?: string;
+  parentTask?: string;
+  execMode?: "local" | "cloud";
+  hasExternalInput?: boolean;
+  criteria?: Criterion[];
+}
+
+type Q = pg.Pool | pg.PoolClient;
+
+/** タスクを proposed で作る。親があれば深さを1つ増やし、上限を超えたら断る（8）。 */
+export async function createTask(db: Q, t: NewTask, actor: string, maxDepth: number): Promise<Task> {
+  let depth = 0;
+  if (t.parentTask) {
+    const r = await db.query<{ depth: number }>("select depth from tasks where id = $1", [t.parentTask]);
+    if (r.rowCount === 0) throw new Error(`親タスク ${t.parentTask} がない`);
+    depth = r.rows[0]!.depth + 1;
+    if (depth > maxDepth) throw new Error(`タスクの深さが上限 ${maxDepth} を超える`);
+  }
+  const id = newId("t");
+  const r = await db.query<Task>(
+    `insert into tasks (id, title, repo, source, priority, due_on, parent_task, depth, exec_mode, has_external_input)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *`,
+    [id, t.title, t.repo, t.source ?? null, t.priority ?? 2, t.dueOn ?? null, t.parentTask ?? null, depth,
+     t.execMode ?? null, t.hasExternalInput ?? false],
+  );
+  let idx = 0;
+  for (const c of t.criteria ?? []) {
+    const origin = c.origin ?? "written";
+    await db.query(
+      `insert into acceptance_criteria (task_id, idx, kind, body, original_body, origin, approval)
+       values ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, idx++, c.kind, c.body, origin === "written" ? c.body : null, origin,
+       origin === "written" ? "not_needed" : "pending"],
+    );
+  }
+  await logEvent(db, id, actor, null, "proposed", "created");
+  return r.rows[0]!;
+}
+
+export async function logEvent(
+  db: Q, taskId: string, actor: string, from: string | null, to: string | null, note?: string, eventId?: string,
+): Promise<boolean> {
+  const r = await db.query(
+    `insert into task_events (event_id, task_id, actor, from_status, to_status, note)
+     values ($1, $2, $3, $4, $5, $6) on conflict (event_id) do nothing`,
+    [eventId ?? newId("ev"), taskId, actor, from, to, note ?? null],
+  );
+  return (r.rowCount ?? 0) > 0;   // false なら同じ出来事をもう処理している
+}
+
+/**
+ * ready のタスクを1つ取る。1文の条件付き更新で取り合いを防ぐ。
+ * 順番は優先度、期限、作成順。依存先がすべて merged か released のものだけ。
+ */
+export async function claimNext(db: Q, agent: string, leaseMinutes: number, repo?: string): Promise<Task | null> {
+  const r = await db.query<Task>(
+    `update tasks set status = 'in_progress', assignee = $1, assignee_type = 'agent',
+            lease_until = now() + make_interval(mins => $2), attempts = attempts + 1, runs = runs + 1
+      where id = (select t.id from tasks t
+                   where t.status = 'ready'
+                     and (t.assignee_type is distinct from 'human')
+                     and ($3::text is null or t.repo = $3)
+                     and not exists (select 1 from task_deps d join tasks x on x.id = d.depends_on
+                                      where d.task_id = t.id and x.status not in ('merged', 'released'))
+                   order by t.priority, t.due_on nulls last, t.created_at
+                   limit 1
+                   for update skip locked)
+      returning *`,
+    [agent, leaseMinutes, repo ?? null],
+  );
+  const t = r.rows[0] ?? null;
+  if (t) await logEvent(db, t.id, agent, "ready", "in_progress", `claim try-${t.attempts}`);
+  return t;
+}
+
+/** リースを延ばす。version が合わなければ false を返し、呼び出し側はその場で止まる（6）。 */
+export async function heartbeat(db: Q, taskId: string, version: number, agent: string, leaseMinutes: number): Promise<number | null> {
+  const r = await db.query<{ version: number }>(
+    `update tasks set lease_until = now() + make_interval(mins => $4)
+      where id = $1 and version = $2 and assignee = $3 and status = 'in_progress'
+      returning version`,
+    [taskId, version, agent, leaseMinutes],
+  );
+  return r.rows[0]?.version ?? null;
+}
+
+/** 状態を進める。claim 時の version が合うときだけ書く。 */
+export async function transition(
+  db: Q, taskId: string, version: number, to: Status, actor: string, note?: string,
+  extra: Partial<Pick<Task, "pr_number" | "built_by" | "worktree" | "cloud_session">> = {},
+): Promise<Task> {
+  const before = await db.query<Task>("select * from tasks where id = $1", [taskId]);
+  const cur = before.rows[0];
+  if (!cur) throw new Error(`タスク ${taskId} がない`);
+  const sets = ["status = $3"];
+  const vals: unknown[] = [taskId, version, to];
+  for (const [k, v] of Object.entries(extra)) {
+    vals.push(v);
+    sets.push(`${k} = $${vals.length}`);
+  }
+  if (to === "ready") sets.push("assignee = null, assignee_type = null, lease_until = null");
+  const r = await db.query<Task>(
+    `update tasks set ${sets.join(", ")} where id = $1 and version = $2 returning *`,
+    vals,
+  );
+  if (r.rowCount === 0) throw new Error(`タスク ${taskId} の version が合わない（ほかで更新された）`);
+  await logEvent(db, taskId, actor, cur.status, to, note);
+  return r.rows[0]!;
+}
+
+/** 期限が切れたエージェントのリースを ready に戻す。人の担当と cloud は戻さない（13、22）。 */
+export async function expireLeases(db: Q, actor: string): Promise<string[]> {
+  const r = await db.query<{ id: string }>(
+    `select id, version from tasks
+      where status = 'in_progress' and assignee_type = 'agent'
+        and coalesce(exec_mode, 'local') = 'local' and lease_until < now()`,
+  );
+  const out: string[] = [];
+  for (const row of r.rows as Array<{ id: string; version: number }>) {
+    try {
+      await transition(db, row.id, row.version, "ready", actor, "lease expired");
+      out.push(row.id);
+    } catch {
+      // ほかで更新されたものは飛ばす
+    }
+  }
+  return out;
+}
+
+/** 回数の上限を超えたタスクを needs_human にする（9、21）。 */
+export async function enforceLimits(db: Q, actor: string, maxAttempts: number, maxRuns: number): Promise<string[]> {
+  const r = await db.query<{ id: string; version: number }>(
+    `select id, version from tasks
+      where status in ('ready', 'in_progress', 'in_review', 'qa')
+        and (attempts >= $1 or runs >= $2)
+        and not (status = 'in_progress' and lease_until > now())`,
+    [maxAttempts, maxRuns],
+  );
+  const out: string[] = [];
+  for (const row of r.rows) {
+    try {
+      await transition(db, row.id, row.version, "needs_human", actor, "limit reached");
+      out.push(row.id);
+    } catch {
+      /* 飛ばす */
+    }
+  }
+  return out;
+}
+
+export async function runsToday(db: Q): Promise<number> {
+  const r = await db.query<{ n: string }>(
+    "select count(*) as n from runs where started_at >= date_trunc('day', now())",
+  );
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+export async function listTasks(db: Q, status?: string): Promise<Task[]> {
+  const r = await db.query<Task>(
+    `select * from tasks where ($1::text is null or status = $1)
+      order by priority, due_on nulls last, created_at`,
+    [status ?? null],
+  );
+  return r.rows;
+}
+
+export async function criteriaFor(db: Q, taskId: string) {
+  const r = await db.query<{
+    idx: number; kind: string; body: string; origin: string; approval: string; test_path: string | null;
+  }>("select idx, kind, body, origin, approval, test_path from acceptance_criteria where task_id = $1 order by idx", [taskId]);
+  return r.rows;
+}

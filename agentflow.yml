@@ -1,0 +1,137 @@
+# agentflow.yml: このテンプレートの設定
+# このファイルは守るパス。エージェントは変えられず、DB の settings 表への同期は
+# 人のコミットからだけ行う（agentflow-admin settings sync）。数値は初期値の案。
+
+repositories: []             # 最初のプロダクトは後で足す。例:
+#  - name: my-web
+#    remote: git@github.com:<あなた>/my-web.git
+#    stack: web
+#  - name: my-game
+#    remote: git@github.com:<あなた>/my-game.git
+#    stack: game-unity
+#    watch: true             # false にすると監視だけ止める
+
+claim:
+  enabled: true
+  lease_minutes: 30          # 作業中は延長し続ける期限
+  heartbeat_minutes: 10
+  max_parallel_tasks: 3      # 同時に動くビルダーの数
+  humans:
+    sync_github_assignees: true  # Issue や PR の担当者を人の担当として記録
+    stale_days: 7                # 動きがなければ知らせる（ready には戻さない）
+
+acceptance:
+  required: true             # 受け入れ条件のないタスクは ready にしない
+  formats: [checklist, test, manual]  # manual は人が確かめて印を付ける
+  keep_original: true        # 書かれた条件は原文のまま残す
+  vague_needs_human: true    # 書き直し案は人が承認するまで ready にしない
+  agent_added_required: false  # エージェントが足した条件は承認まで必須にしない
+  tests_must_fail_on_main: true  # 実装前の main で失敗するテストだけ固定する（31）
+
+qa:
+  enabled: true
+  checks: [ci, acceptance]   # CI に加えて受け入れ条件を1つずつ確かめる
+  e2e: false                 # web アドオンで true にすると E2E も走る
+
+review:
+  separate_reviewer: true    # 書いた役は自分の PR を承認できない
+  min_approvals: 1
+  reviewer_model: ""         # 書く役と別のモデルにもできる
+
+improve:                     # コード改善ループ
+  enabled: true
+  max_rounds: 3              # 超えたら needs_human
+  fix: [review, ci, lint, acceptance]
+  refactor_scope: task       # 範囲外のリファクタは別タスクとして proposed に
+
+review_response:             # 人のレビューに応えるループ
+  enabled: true
+  allowed_reviewers: [garebareDA]  # この ID のレビューだけ作業にする
+  max_rounds_per_pr: 5
+  reply_on_github: true      # 何を直したかを各コメントに返信する
+  resolve_threads: false     # スレッドの解決は指摘した人がする
+
+merge:
+  by: human                  # human だけ。エージェントはマージしない
+  notify_when: approved      # 条件を満たしたら人に知らせる
+  max_diff_lines: 400        # 超えたら分けるよう提案する
+  audit_bot_merges: daily    # ボットによるマージがないか毎日確かめる（32）
+
+protected_paths: [.github/workflows/, taskdb/migrations/, docs/product.md, AGENTS.md, agentflow.yml, .claude/, tests/acceptance/]
+
+dependencies:                # 依存パッケージの追加と更新（28）
+  require_human: true        # 人が承認するまで PR にしない
+  install_scripts: false     # インストール時のスクリプトを動かさない
+  files: [package.json, package-lock.json, pnpm-lock.yaml, yarn.lock, Packages/manifest.json, Packages/packages-lock.json, requirements.txt, go.mod, Cargo.toml]
+
+database:                    # DB の権限（27）
+  agent_role: agentflow_agent  # approvals、settings、テストのハッシュ、メモリの承認欄には書けない
+  human_role: agentflow_human  # 人の承認用。接続情報はエージェントに渡さない
+
+memory:
+  enabled: true
+  require_approval: true     # 書いた役とは別の役が承認してから使う
+  global_requires_human: true        # global の範囲は人が承認する
+  external_source_auto_activate: false  # Issue 本文など外から来た材料のメモリは自動で有効にしない
+  scopes: [global, repo, stack, task]
+  search: fulltext           # pgvector を入れれば semantic にできる
+  max_tokens_per_task: 4000  # 1タスクで読み込む量の上限
+  expire_days: null          # 期限を付けるときだけ
+
+gates:                       # 人の承認（任意）
+  release: manual
+  publish_posts: manual
+
+approvals:                   # 人の承認待ちの扱い（30）
+  digest: daily              # 1つの一覧にまとめて1日1回知らせる
+  human_required: [criteria_rewrite, agent_added_criteria, acceptance_tests, issue_update, global_memory, dependencies]  # リスクの低い種類は外せる。マージは外せない
+
+limits:                      # リトライとコストの上限（回数は既定で有効、金額は任意）
+  enabled: true
+  max_attempts: 3
+  max_runs_per_task: 12      # 試行、改善、レビュー対応の合計
+  daily_max_runs: 60         # 近づいたら新しい claim を止める
+  max_cost_usd_per_task: null
+  daily_budget_usd: null     # 設定すると、超えた日は新しい claim を止める
+
+notify:                      # 知らせ先。まずは GitHub の通知だけ（レビュアー指名と needs_human ラベル）
+  via: [github]
+
+triggers:
+  - type: task_created       # DB にタスクが入ったら（CLI や他のトリガーから）
+  # 次のトリガーは watcher の対応ができてから有効にする（導入の順番の 5）
+  # - type: github_issue     # Issue が作られたら proposed のタスクに（公開リポジトリでは既定で無効）
+  #   repos: all
+  #   labels: [agent]
+  # - type: issue_comment
+  #   mention: "@agent"
+  # - type: pr_review        # 許可した ID のレビューを、書いた役の追加作業にする
+  # - type: file_change
+  #   paths: [docs/product.md]
+  # - type: schedule
+  #   cron: "*/15 * * * *"
+
+trigger_policy:
+  allowed_actors: [garebareDA]           # この ID からの出来事だけ受け付ける
+  ignore_actors: [watcher, agents]       # 自分たちの操作はトリガーにしない
+  max_task_depth: 3                      # タスクから生まれるタスクの深さ
+  max_tasks_per_hour: 20
+
+execution:
+  default: local              # local か cloud
+  repos: {}                   # リポジトリごとの指定。例: { my-web: cloud, my-game: local }
+  cloud:
+    environment: agentflow    # claude.ai/code で人が作るクラウド環境の名前
+    network: limited          # パッケージ取得と GitHub だけ。full にしない
+    require_branch_protection: true  # main を守れないリポジトリでは cloud を選べない
+    allow_bundle_upload: false       # GitHub からだけクローンし、PC の中身は送らない
+    auto_fix: false           # クラウドの PR 自動修正は使わず、上のループで直す
+    max_parallel_sessions: 3
+    max_session_minutes: 90   # 超えたら needs_human にして知らせる
+  local:
+    network: limited          # コンテナもパッケージ取得と GitHub だけに出す（34）
+    runner: dry-run           # dry-run はプロンプトを組み立てて記録するだけ。docker の実行は未実装
+
+watcher:
+  poll_seconds: 60            # PC は外から届かないので定期的に問い合わせる
+  bot_logins: []              # watcher の GitHub App のボット名（例: my-agentflow[bot]）
