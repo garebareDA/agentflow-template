@@ -1,100 +1,134 @@
 #!/usr/bin/env node
 // agentflow-watch: 定期的に DB を見て、片付けと割り当てをする。
-// いまできること（導入の順番の 3 の途中）:
-//   - 期限切れのリースを ready に戻す、回数の上限を超えたタスクを needs_human にする（janitor）
-//   - 1日の実行回数の上限を見て、ready のタスクを claim する
-//   - プロンプトを組み立て、dry-run では記録するだけ（エージェントの実行はまだ）
+//   - 期限切れのリースを ready に戻す、回数と金額の上限を超えたタスクを needs_human にする
+//   - 使い終わった worktree を片付ける（15）
+//   - 1日の実行回数と金額の上限を見て、ready のタスクを claim し、ビルダーを動かす
 // watcher はマージの処理を持たない（32）。
-import { loadConfig, execModeFor, type AgentflowConfig } from "../../taskdb/src/config.js";
-import { pool } from "../../taskdb/src/db.js";
-import { branchName } from "../../taskdb/src/ids.js";
-import { fitToBudget, scopesForTask, searchMemories } from "../../taskdb/src/memory.js";
-import { claimNext, criteriaFor, enforceLimits, expireLeases, runsToday, transition, type Task } from "../../taskdb/src/tasks.js";
-import { buildPrompt } from "./prompt.js";
+import { resolve } from "node:path";
 import type pg from "pg";
+import { dockerSettings, execModeFor, loadConfig, type AgentflowConfig } from "../../taskdb/src/config.js";
+import { pool } from "../../taskdb/src/db.js";
+import {
+  claimNext, costForTask, costToday, enforceLimits, expireLeases, runsToday, transition, type Task,
+} from "../../taskdb/src/tasks.js";
+import { ACTOR, runBuilder, type Deps } from "./build.js";
+import { listWorktreeDirs, removeWorktree } from "./git.js";
+import { AppTokens, GitHub } from "./github.js";
+import { DockerRunner, DryRunner, type Runner } from "./runner.js";
 
-const ACTOR = "watcher";
+/** 新しい claim を止める理由。なければ null。 */
+export async function claimBlocked(db: pg.Pool, cfg: AgentflowConfig): Promise<string | null> {
+  if (!cfg.claim.enabled) return "claim.enabled が false";
+  if (!cfg.limits.enabled) return null;
+  if ((await runsToday(db)) >= cfg.limits.daily_max_runs) return "今日の実行回数が上限に達した";
+  if (cfg.limits.daily_budget_usd != null && (await costToday(db)) >= cfg.limits.daily_budget_usd) {
+    return "今日の金額の上限に達した";
+  }
+  return null;
+}
 
-export async function tick(db: pg.Pool, cfg: AgentflowConfig, log = console.log): Promise<void> {
-  // 片付け
+/** DB で終わったタスクの worktree を片付ける。needs_human のものは人が見るために残す。 */
+export async function janitor(d: Deps): Promise<string[]> {
+  const ds = dockerSettings(d.cfg);
+  const done: string[] = [];
+  for (const repo of d.cfg.repositories) {
+    for (const path of listWorktreeDirs(resolve(d.root, ds.worktreesDir), repo.name)) {
+      const r = await d.db.query<{ status: string }>("select status from tasks where worktree = $1", [path]);
+      const status = r.rows[0]?.status;
+      if (status && !["merged", "released"].includes(status)) continue;
+      try {
+        await removeWorktree(resolve(d.root, "repositories", repo.name), path);
+        done.push(path);
+      } catch (e) {
+        d.log(`worktree を片付けられない: ${path}（${e instanceof Error ? e.message : e}）`);
+      }
+    }
+  }
+  return done;
+}
+
+async function overBudget(d: Deps, task: Task): Promise<boolean> {
+  const max = d.cfg.limits.max_cost_usd_per_task;
+  if (!d.cfg.limits.enabled || max == null) return false;
+  if ((await costForTask(d.db, task.id)) < max) return false;
+  await transition(d.db, task.id, task.version, "needs_human", ACTOR, `タスクの金額の上限 $${max} に達した`);
+  return true;
+}
+
+export async function tick(d: Deps): Promise<void> {
+  const { db, cfg, log } = d;
   const expired = await expireLeases(db, ACTOR);
   if (expired.length) log(`リース切れで ready に戻した: ${expired.join(", ")}`);
   if (cfg.limits.enabled) {
     const stuck = await enforceLimits(db, ACTOR, cfg.limits.max_attempts, cfg.limits.max_runs_per_task);
     if (stuck.length) log(`上限を超えたので needs_human にした: ${stuck.join(", ")}`);
   }
-  if (!cfg.claim.enabled) return;
-
-  // 1日の上限に近ければ新しい claim を止める（21）
-  if (cfg.limits.enabled && (await runsToday(db)) >= cfg.limits.daily_max_runs) {
-    log("今日の実行回数が上限に達したので、新しい claim を止める");
-    return;
+  if (cfg.execution.local.runner === "docker") {
+    const cleaned = await janitor(d);
+    if (cleaned.length) log(`使い終わった worktree を片付けた: ${cleaned.length} 件`);
   }
+
+  const blocked = await claimBlocked(db, cfg);
+  if (blocked) return log(`新しい claim を止めている: ${blocked}`);
 
   const busy = await db.query<{ n: string }>(
     "select count(*) as n from tasks where status = 'in_progress' and assignee_type = 'agent'");
   let free = cfg.claim.max_parallel_tasks - Number(busy.rows[0]?.n ?? 0);
+  const running: Array<Promise<void>> = [];
   while (free-- > 0) {
     const task = await claimNext(db, "builder", cfg.claim.lease_minutes);
     if (!task) break;
-    await dispatch(db, cfg, task, log);
+    running.push(dispatch(d, task).catch((e: unknown) => log(`${task.id}: ${e instanceof Error ? e.message : e}`)));
   }
+  await Promise.all(running);
 }
 
-async function dispatch(db: pg.Pool, cfg: AgentflowConfig, task: Task, log: typeof console.log): Promise<void> {
-  const mode = execModeFor(cfg, task.repo, task.exec_mode);
-  const repo = cfg.repositories.find((r) => r.name === task.repo);
-  if (!repo) {
-    await transition(db, task.id, task.version, "needs_human", ACTOR, `agentflow.yml にリポジトリ ${task.repo} がない`);
+async function dispatch(d: Deps, task: Task): Promise<void> {
+  if (await overBudget(d, task)) return;
+  const mode = execModeFor(d.cfg, task.repo, task.exec_mode);
+  if (mode === "cloud") {
+    // GitHub Free の非公開リポジトリでは main を守れないので cloud は使わない（3）
+    await transition(d.db, task.id, task.version, "needs_human", ACTOR, "cloud のランナーはまだない（ブランチ保護の確認が要る）");
     return;
   }
-  if (mode === "cloud" && cfg.execution.cloud.require_branch_protection) {
-    // GitHub Free の非公開リポジトリでは main を守れないので cloud は選べない（3）。確かめる処理はまだない
-    await transition(db, task.id, task.version, "needs_human", ACTOR, "cloud はブランチ保護の確認ができるまで使えない");
-    return;
-  }
-  const memories = cfg.memory.enabled
-    ? fitToBudget(
-        await searchMemories(db, { scopes: scopesForTask(task, repo.stack), limit: 50, taskId: task.id, agent: "builder" }),
-        cfg.memory.max_tokens_per_task)
-    : [];
-  const prompt = buildPrompt({
-    role: "builder",
-    task,
-    criteria: await criteriaFor(db, task.id),
-    memories,
-    branch: branchName(task.id, task.attempts),
-  });
-  const run = await db.query<{ id: number }>(
-    "insert into runs (task_id, role, exec_mode) values ($1, 'builder', $2) returning id", [task.id, mode]);
+  await runBuilder(d, task);
+}
 
-  if (cfg.execution.local.runner === "dry-run") {
-    log(`[dry-run] ${task.id} を ${mode} で動かすときのプロンプト:\n${prompt}\n`);
-    await db.query("update runs set ended_at = now(), outcome = 'dry-run' where id = $1", [run.rows[0]!.id]);
-    // dry-run ではタスクを ready に戻し、同じタスクを繰り返し取らないよう上限で止める
-    await transition(db, task.id, task.version, "ready", ACTOR, "dry-run");
-    return;
-  }
-  throw new Error("execution.local.runner: docker はまだ作っていない（README の「まだないもの」）");
+export function makeRunner(cfg: AgentflowConfig, root: string): Runner {
+  if (cfg.execution.local.runner === "dry-run") return new DryRunner();
+  const ds = dockerSettings(cfg);
+  return new DockerRunner({
+    image: ds.image, network: cfg.execution.local.network, internalNetwork: ds.internalNetwork,
+    proxyUrl: ds.proxyUrl, agentflowDir: root, memory: ds.memory, cpus: ds.cpus,
+    heartbeatMs: cfg.claim.heartbeat_minutes * 60_000,
+  });
 }
 
 async function main(): Promise<void> {
   const cfg = loadConfig();
-  const db = pool("agent");
+  const root = resolve(process.env.AGENTFLOW_ROOT ?? ".");
+  const tokens = AppTokens.fromEnv();
+  if (!tokens && cfg.execution.local.runner === "docker") {
+    console.error("GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY_PATH（試すときは GITHUB_TOKEN）がないと push できない");
+  }
+  const d: Deps = {
+    db: pool("agent"), cfg, root, log: console.log,
+    runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null,
+  };
   const once = process.argv.includes("--once");
   let stop = false;
   process.on("SIGINT", () => { stop = true; });
   process.on("SIGTERM", () => { stop = true; });
   do {
     try {
-      await tick(db, cfg);
+      await tick(d);
     } catch (e) {
       console.error(e instanceof Error ? e.message : e);
     }
     if (once) break;
     await new Promise((r) => setTimeout(r, cfg.watcher.poll_seconds * 1000));
   } while (!stop);
-  await db.end();
+  await d.db.end();
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -1,4 +1,6 @@
 # ローカルで動かすための構成。秘密は .env から読む。
+# watcher は docker でエージェントのコンテナを起動するので、コンテナではなく PC の上で動かす
+# （docker のソケットをコンテナに渡すと、PC 全体を操作できてしまうため）。
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -11,6 +13,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./taskdb/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
       - ./taskdb/migrations/002_rules.sql:/docker-entrypoint-initdb.d/002_rules.sql:ro
+      - ./taskdb/migrations/003_runner.sql:/docker-entrypoint-initdb.d/003_runner.sql:ro
       - ./scripts/db-init.sh:/docker-entrypoint-initdb.d/900_users.sh:ro
     ports:
       - "127.0.0.1:5432:5432"
@@ -19,19 +22,23 @@ services:
       interval: 5s
       retries: 10
 
-  watcher:
-    build:
-      context: .
-      dockerfile: watcher/Dockerfile
-    environment:
-      # watcher はエージェントの権限だけを持つ。HUMAN_DATABASE_URL は渡さない
-      AGENT_DATABASE_URL: postgres://af_agent:${AGENT_DB_PASSWORD}@db:5432/agentflow
+  # エージェントのコンテナの出口。Claude の API だけを通す（34）
+  egress:
+    image: ubuntu/squid:latest   # 動いた版に固定するとよい
+    container_name: agentflow-egress
     volumes:
-      - ./agentflow.yml:/app/agentflow.yml:ro
-      - ./repositories:/app/repositories
-    depends_on:
-      db:
-        condition: service_healthy
+      - ./runner/egress/squid.conf:/etc/squid/squid.conf:ro
+    networks:
+      - agents
+      - outside
+
+networks:
+  # エージェントのコンテナはこのネットワークだけに入る。外へは egress を通るしかない
+  agents:
+    name: agentflow-agents
+    internal: true
+  outside:
+    name: agentflow-outside
 
 volumes:
   pgdata:

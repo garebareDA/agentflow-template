@@ -1,0 +1,175 @@
+// ビルダーの1回の実行: worktree を用意し、エージェントを動かし、結果を確かめて
+// push と PR を出す。push と PR は watcher だけがする（エージェントはトークンを持たない）。
+import { join, resolve } from "node:path";
+import type pg from "pg";
+import { dockerSettings, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
+import { branchName } from "../../taskdb/src/ids.js";
+import { fitToBudget, scopesForTask, searchMemories } from "../../taskdb/src/memory.js";
+import {
+  criteriaFor, finishRun, heartbeat, openReviewItems, setFields, startRun, transition, type Task,
+} from "../../taskdb/src/tasks.js";
+import { commitsAhead, diffStat, ensureWorktree, headSha, isDirty, parseRemote, pushBranch } from "./git.js";
+import type { GitHub } from "./github.js";
+import { checkChanges, guardProblems } from "./guard.js";
+import { buildPrompt } from "./prompt.js";
+import { gitCommonDir, type Runner, type RunResult } from "./runner.js";
+
+export const ACTOR = "watcher";
+
+export interface Deps {
+  db: pg.Pool;
+  cfg: AgentflowConfig;
+  runner: Runner;
+  github: GitHub | null;
+  root: string;               // テンプレートの場所（repositories/ と .worktrees/ の親）
+  log: (s: string) => void;
+  push?: typeof pushBranch;   // 試験で差し替える
+}
+
+export function repoDir(root: string, repo: RepoConfig): string {
+  return resolve(root, "repositories", repo.name);
+}
+
+/** 実行の結果から、次の状態を決める（git を見る前の判断）。 */
+export function judgeRun(r: RunResult): { next: "stop" | "retry" | "needs_human" | "check"; note: string } {
+  if (r.stopped) return { next: "stop", note: "リースを失ったので止めた" };
+  if (r.timedOut) return { next: "retry", note: "時間切れ" };
+  if (r.report?.status === "needs_human") return { next: "needs_human", note: r.report.question || r.report.summary || "人の判断が要る" };
+  if (r.exitCode !== 0 || !r.report || r.report.status === "failed") {
+    return { next: "retry", note: r.report?.summary || `エージェントが失敗した（終了コード ${r.exitCode}）` };
+  }
+  return { next: "check", note: r.report.summary };
+}
+
+export function prBody(task: Task, criteria: Array<{ idx: number; kind: string; body: string }>, summary: string): string {
+  return [
+    `agentflow のタスク \`${task.id}\`「${task.title}」の PR です。`,
+    "",
+    "## 受け入れ条件",
+    ...criteria.map((c) => `- [${c.kind}] #${c.idx} ${c.body}`),
+    "",
+    "## エージェントの報告（材料）",
+    "```text",
+    summary.replaceAll("```", "'''"),
+    "```",
+    "",
+    "レビュー、CI、QA が通ったら、あなたに知らせます。**マージは人がします。**",
+  ].join("\n");
+}
+
+export async function runBuilder(d: Deps, task: Task): Promise<void> {
+  const { db, cfg, log } = d;
+  const repo = cfg.repositories.find((r) => r.name === task.repo);
+  if (!repo) {
+    await transition(db, task.id, task.version, "needs_human", ACTOR, `agentflow.yml にリポジトリ ${task.repo} がない`);
+    return;
+  }
+  const ds = dockerSettings(cfg);
+  const isFix = !!(task.pr_number && task.branch);
+  const branch = isFix ? task.branch! : branchName(task.id, task.attempts);
+  const baseBranch = repo.default_branch ?? "main";
+
+  let version = task.version;
+  const dryRun = cfg.execution.local.runner === "dry-run";
+  let wtPath = "";
+  let baseSha = task.base_sha ?? "";
+  if (!dryRun) {
+    const wt = await ensureWorktree({
+      repoDir: repoDir(d.root, repo), worktreesDir: resolve(d.root, ds.worktreesDir),
+      repo: repo.name, taskId: task.id, branch, baseBranch, existingBranch: isFix,
+    });
+    wtPath = wt.path;
+    if (!isFix) baseSha = wt.baseSha;
+    version = await setFields(db, task.id, version, { worktree: wt.path, branch, base_sha: baseSha });
+  }
+
+  const memories = cfg.memory.enabled
+    ? fitToBudget(await searchMemories(db, { scopes: scopesForTask(task, repo.stack), limit: 50, taskId: task.id, agent: "builder" }),
+        cfg.memory.max_tokens_per_task)
+    : [];
+  const criteria = await criteriaFor(db, task.id);
+  const reviewItems = isFix ? await openReviewItems(db, task.id) : [];
+  const prompt = buildPrompt({ role: "builder", task, criteria, memories, branch, reviewItems });
+  const runId = await startRun(db, task.id, "builder", "local");
+
+  const result = await d.runner.run(
+    {
+      taskId: task.id, runId, role: "builder", prompt,
+      worktree: wtPath, gitCommonDir: dryRun ? "" : gitCommonDir(wtPath),
+      outDir: resolve(d.root, ds.worktreesDir, "_out", `${task.id}-${runId}`),
+      timeoutMinutes: ds.maxRunMinutes,
+    },
+    async () => {
+      const v = await heartbeat(db, task.id, version, "builder", cfg.claim.lease_minutes);
+      if (v === null) return false;
+      version = v;
+      return true;
+    },
+  );
+
+  if (dryRun) {
+    await finishRun(db, runId, "dry-run", 0, null);
+    // dry-run では同じタスクを何度も取らないよう、上限で needs_human になるまで ready に戻す
+    await transition(db, task.id, version, "ready", ACTOR, "dry-run");
+    return;
+  }
+
+  const j = judgeRun(result);
+  await finishRun(db, runId, j.next, result.costUsd, result.report?.summary ?? null, `agentflow-${task.id}-${runId}`);
+  if (j.next === "stop") return log(`${task.id}: ${j.note}`);
+  if (j.next === "retry") {
+    await transition(db, task.id, version, "ready", ACTOR, j.note);
+    return log(`${task.id}: もう一度試す（${j.note}）`);
+  }
+  if (j.next === "needs_human") {
+    await transition(db, task.id, version, "needs_human", ACTOR, j.note);
+    return log(`${task.id}: 人の判断待ち（${j.note}）`);
+  }
+
+  // ここから git の中身を確かめる
+  if (await isDirty(wtPath)) {
+    await transition(db, task.id, version, "ready", ACTOR, "コミットされていない変更が残っていた");
+    return;
+  }
+  if ((await commitsAhead(wtPath, baseSha)) === 0) {
+    await transition(db, task.id, version, "needs_human", ACTOR, "変更がなかった");
+    return;
+  }
+  const stat = await diffStat(wtPath, baseSha);
+  const problems = guardProblems(checkChanges(stat.files, stat.lines, {
+    protectedPaths: cfg.protected_paths, dependencyFiles: cfg.dependencies.files, maxDiffLines: cfg.merge.max_diff_lines,
+  }), cfg.merge.max_diff_lines);
+  if (problems.length) {
+    await transition(db, task.id, version, "needs_human", ACTOR, problems.join(" / "));
+    return log(`${task.id}: push しない（${problems.join(" / ")}）`);
+  }
+
+  if (!d.github) {
+    await transition(db, task.id, version, "needs_human", ACTOR, "GitHub のトークンがないので push できない");
+    return;
+  }
+  const { owner, name, https } = parseRemote(repo.remote);
+  await (d.push ?? pushBranch)(wtPath, https, branch, await d.github.tokenFor(owner, name));
+  const sha = await headSha(wtPath);
+
+  let prNumber = task.pr_number;
+  if (!prNumber) {
+    const existing = await d.github.findOpenPr(owner, name, branch);
+    const pr = existing ?? await d.github.openPr(owner, name, {
+      title: `[agentflow] ${task.title}`, head: branch, base: baseBranch,
+      body: prBody(task, criteria, result.report?.summary ?? ""),
+    });
+    prNumber = pr.number;
+    await d.github.addLabels(owner, name, pr.number, ["agentflow"]).catch(() => undefined);
+  } else {
+    for (const it of reviewItems) {
+      await db.query("update review_items set status = 'fixed', fixed_in = $2 where id = $1 and status = 'open'", [it.id, sha]);
+    }
+  }
+  await transition(db, task.id, version, "in_review", ACTOR, `pushed ${sha.slice(0, 7)}`,
+    { pr_number: prNumber, built_by: "builder" });
+  log(`${task.id}: PR #${prNumber} に push した（${stat.files.length} ファイル、${stat.lines} 行）`);
+}
+
+export const outDirFor = (root: string, worktreesDir: string, taskId: string, runId: number) =>
+  join(resolve(root, worktreesDir), "_out", `${taskId}-${runId}`);

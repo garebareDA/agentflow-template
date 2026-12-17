@@ -31,6 +31,26 @@ watcher を1回だけ回して、何が起きるかを見る（最初は `runner
 AGENT_DATABASE_URL=... node dist/watcher/src/index.js --once
 ```
 
+## エージェントを実際に動かす（docker のランナー）
+人が用意するもの:
+1. エージェントのイメージ。Claude Code の版を決めて作ります。
+   ```bash
+   docker build --build-arg CLAUDE_CODE_VERSION=<版> -t agentflow-agent runner/
+   ```
+2. 出口のプロキシ: `docker compose up -d egress`。エージェントのコンテナは外に出られないネットワークに入り、Claude の API にだけ出られます。
+3. `.env` に Claude の認証（`claude setup-token` のトークンか API キー）。
+4. `.env` に GitHub App（push と PR を出す権限だけ、製品のリポジトリだけに入れる）。試すだけなら製品のリポジトリに絞った fine-grained の個人トークンでも動きます。
+5. `agentflow.yml` の `execution.local.runner` を `docker` にして、人がコミット。
+
+watcher は PC の上で動かします（`npm run watch`）。1つのタスクの流れ:
+- `repositories/<名前>` から `.worktrees/` にタスク用の worktree を作る
+- コンテナに渡すのは、その worktree、テンプレートの AGENTS.md と .claude/（読み取り専用）、Claude の認証だけ。GitHub と DB の接続情報は渡さない
+- エージェントはコミットして `/out/result.json` に報告を書く
+- watcher が差分を確かめる。守るパス、依存パッケージのファイル、上限を超える差分があれば push せず needs_human にする
+- 問題がなければ watcher が push して PR を出し、タスクを in_review にする
+- 実行中はリースを延ばし続け、延ばせなくなったら（ほかに取られた、人が止めた）コンテナを止める。時間切れも止める
+- 1回ごとの費用を記録し、`limits` の金額の上限を超えたら claim を止める
+
 ## コマンド
 エージェント用（`agentflow`）:
 - `task create | list | claim | heartbeat | move`
@@ -57,13 +77,13 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `agentflow.yml` | トリガー、タスクの取得、受け入れ条件、レビュー、メモリ、実行の設定 |
 | `taskdb/migrations/` | スキーマ、状態の遷移、権限の分離、DB 側のチェック |
 | `taskdb/cli/`、`taskdb/admin-cli/` | エージェント用と人用の CLI |
-| `watcher/` | タスクを取り、エージェントに渡す（マージのコードはない） |
+| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す（マージのコードはない） |
+| `runner/` | エージェントのコンテナと、外への出口（Claude の API だけ通す） |
 | `.claude/` | planner、builder、reviewer、qa、release、test-writer の定義、禁止コマンド、タスク分けのスキル |
 | `stacks/` | Web と Unity 用の ci.yml、release.yml、AGENTS.md への追記、product.md のひな形 |
 | `scripts/` | DB のユーザー作成、バックアップ、DB の試験 |
 
 ## まだ作っていないもの
-- エージェントを実際に起動する docker のランナー（今は dry-run だけ）
 - GitHub のトリガー（Issue、PR、レビュー）と、PR・レビューの取り込み
 - リポジトリごとの GitHub App と短命のトークン
 - タスクとメモリを扱う MCP サーバー（`taskdb/mcp/`）

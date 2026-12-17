@@ -1,0 +1,147 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { generateKeyPairSync, createVerify } from "node:crypto";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkChanges, guardProblems, matches } from "../watcher/src/guard.js";
+import { commitsAhead, diffStat, ensureWorktree, isDirty, parseRemote } from "../watcher/src/git.js";
+import { appJwt } from "../watcher/src/github.js";
+import { dockerArgs, gitCommonDir, parseClaudeOutput, readReport, type Job } from "../watcher/src/runner.js";
+import { judgeRun } from "../watcher/src/build.js";
+
+const protectedPaths = [".github/workflows/", "AGENTS.md", "tests/acceptance/", "docs/product.md"];
+const deps = ["package.json", "package-lock.json", "Packages/manifest.json"];
+
+test("守るパスと依存ファイルに当たる", () => {
+  assert.ok(matches(".github/workflows/ci.yml", protectedPaths));
+  assert.ok(matches("tests/acceptance/login.test.ts", protectedPaths));
+  assert.ok(matches("AGENTS.md", protectedPaths));
+  assert.ok(!matches("src/AGENTS.md.bak", protectedPaths));
+  assert.ok(matches("apps/web/package.json", deps));
+  assert.ok(!matches("src/app.ts", [...protectedPaths, ...deps]));
+});
+
+test("差分の確かめ", () => {
+  const g = checkChanges(["src/a.ts", "package.json"], 500, { protectedPaths, dependencyFiles: deps, maxDiffLines: 400 });
+  assert.deepEqual(g.dependencyHits, ["package.json"]);
+  assert.ok(g.tooLarge);
+  assert.equal(guardProblems(g, 400).length, 2);
+  const ok = checkChanges(["src/a.ts"], 10, { protectedPaths, dependencyFiles: deps, maxDiffLines: 400 });
+  assert.equal(guardProblems(ok, 400).length, 0);
+});
+
+test("remote を読む", () => {
+  assert.deepEqual(parseRemote("git@github.com:me/my-web.git"), { owner: "me", name: "my-web", https: "https://github.com/me/my-web.git" });
+  assert.equal(parseRemote("https://github.com/me/game").name, "game");
+  assert.throws(() => parseRemote("https://example.com/x/y"));
+});
+
+const job: Job = {
+  taskId: "t_1", runId: 7, role: "builder", prompt: "p", worktree: "/w/t", gitCommonDir: "/r/.git",
+  outDir: "/o", timeoutMinutes: 10,
+};
+const opts = {
+  image: "agentflow-agent:latest", network: "limited" as const, internalNetwork: "agentflow-agents",
+  proxyUrl: "http://agentflow-egress:3128", agentflowDir: "/tpl", memory: "4g", cpus: "2", heartbeatMs: 1000,
+};
+
+test("docker の引数に秘密の値を出さない", () => {
+  const args = dockerArgs(job, opts, "n", { CLAUDE_CODE_OAUTH_TOKEN: "secret-value", GITHUB_TOKEN: "gh-secret" });
+  const joined = args.join(" ");
+  assert.ok(!joined.includes("secret-value"));
+  assert.ok(!joined.includes("gh-secret"));
+  assert.ok(!joined.includes("GITHUB_TOKEN"));        // GitHub のトークンは渡さない
+  assert.ok(!joined.includes("DATABASE_URL"));        // DB の接続も渡さない
+  assert.ok(args.includes("CLAUDE_CODE_OAUTH_TOKEN"));
+  assert.ok(joined.includes("--network agentflow-agents"));
+  assert.ok(joined.includes("--cap-drop ALL"));
+  assert.ok(joined.includes("/tpl/AGENTS.md:/agentflow/AGENTS.md:ro"));
+});
+
+test("network none では出口を付けない", () => {
+  const args = dockerArgs(job, { ...opts, network: "none" }, "n", {});
+  assert.ok(args.join(" ").includes("--network none"));
+  assert.ok(!args.join(" ").includes("HTTPS_PROXY"));
+});
+
+test("claude の出力から費用を読む", () => {
+  const out = 'noise\n{"type":"result","total_cost_usd":0.42,"is_error":false,"result":"ok"}\n';
+  assert.deepEqual(parseClaudeOutput(out), { costUsd: 0.42, isError: false });
+  assert.deepEqual(parseClaudeOutput("not json"), { costUsd: null, isError: false });
+});
+
+test("報告を読む。形が違えば null", () => {
+  const dir = mkdtempSync(join(tmpdir(), "af-out-"));
+  assert.equal(readReport(dir), null);
+  writeFileSync(join(dir, "result.json"), JSON.stringify({ status: "merge-it-now", summary: "x" }));
+  assert.equal(readReport(dir), null);
+  writeFileSync(join(dir, "result.json"), JSON.stringify({
+    status: "done", summary: "x".repeat(10_000), verdict: "approve", items: [{ body: "a", line: "3" }], passed: [0, "1"],
+  }));
+  const r = readReport(dir)!;
+  assert.equal(r.summary.length, 4000);
+  assert.equal(r.items![0]!.line, undefined);
+  assert.deepEqual(r.passed, [0]);
+});
+
+test("実行の結果の判断", () => {
+  const base = { exitCode: 0, timedOut: false, stopped: false, costUsd: 0, log: "" };
+  assert.equal(judgeRun({ ...base, stopped: true, report: null }).next, "stop");
+  assert.equal(judgeRun({ ...base, timedOut: true, report: null }).next, "retry");
+  assert.equal(judgeRun({ ...base, report: null }).next, "retry");
+  assert.equal(judgeRun({ ...base, report: { status: "needs_human", summary: "", question: "色は?" } }).note, "色は?");
+  assert.equal(judgeRun({ ...base, report: { status: "done", summary: "済" } }).next, "check");
+  assert.equal(judgeRun({ ...base, exitCode: 1, report: { status: "done", summary: "" } }).next, "retry");
+});
+
+test("GitHub App の JWT は鍵で確かめられる", () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwt = appJwt("123", privateKey.export({ type: "pkcs1", format: "pem" }).toString(), 1_700_000_000);
+  const [h, p, s] = jwt.split(".");
+  const v = createVerify("RSA-SHA256");
+  v.update(`${h}.${p}`);
+  assert.ok(v.verify(publicKey, Buffer.from(s!, "base64url")));
+  const payload = JSON.parse(Buffer.from(p!, "base64url").toString()) as { iss: string; exp: number; iat: number };
+  assert.equal(payload.iss, "123");
+  assert.ok(payload.exp - payload.iat <= 600);
+});
+
+function sh(cwd: string, ...args: string[]) {
+  execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+}
+
+test("worktree を作り、差分を数える", async () => {
+  const root = mkdtempSync(join(tmpdir(), "af-git-"));
+  const origin = join(root, "origin.git");
+  const seed = join(root, "seed");
+  const repo = join(root, "repositories", "web");
+  sh(root, "init", "-q", "--bare", "-b", "main", origin);
+  sh(root, "init", "-q", "-b", "main", seed);
+  writeFileSync(join(seed, "README.md"), "hi\n");
+  sh(seed, "add", ".");
+  sh(seed, "commit", "-q", "-m", "init");
+  sh(seed, "push", "-q", origin, "main");
+  mkdirSync(join(root, "repositories"));
+  sh(root, "clone", "-q", origin, repo);
+
+  const wt = await ensureWorktree({ repoDir: repo, worktreesDir: join(root, ".worktrees"), repo: "web",
+    taskId: "t_1", branch: "agent/t_1/try-1", baseBranch: "main" });
+  assert.match(wt.path, /agent__t_1__try-1$/);
+  assert.equal(gitCommonDir(wt.path), join(repo, ".git"));
+  assert.equal(await commitsAhead(wt.path, wt.baseSha), 0);
+
+  writeFileSync(join(wt.path, "a.ts"), "export const a = 1;\nexport const b = 2;\n");
+  assert.ok(await isDirty(wt.path));
+  sh(wt.path, "add", ".");
+  sh(wt.path, "commit", "-q", "-m", "a");
+  assert.equal(await commitsAhead(wt.path, wt.baseSha), 1);
+  assert.deepEqual(await diffStat(wt.path, wt.baseSha), { files: ["a.ts"], lines: 2 });
+
+  // 2回目は同じ worktree をそのまま使う
+  const again = await ensureWorktree({ repoDir: repo, worktreesDir: join(root, ".worktrees"), repo: "web",
+    taskId: "t_1", branch: "agent/t_1/try-1", baseBranch: "main" });
+  assert.equal(again.path, wt.path);
+});

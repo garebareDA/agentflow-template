@@ -10,6 +10,7 @@ export interface RepoConfig {
   remote: string;
   stack: string;
   watch?: boolean;
+  default_branch?: string;   // 既定は main
 }
 
 export interface AgentflowConfig {
@@ -83,7 +84,19 @@ export interface AgentflowConfig {
       max_parallel_sessions: number;
       max_session_minutes: number;
     };
-    local: { network: string; runner: "dry-run" | "docker" };
+    local: {
+      network: "limited" | "none";
+      runner: "dry-run" | "docker";
+      max_run_minutes?: number;
+      worktrees_dir?: string;
+      docker?: {
+        image?: string;
+        internal_network?: string;
+        proxy_url?: string;
+        memory?: string;
+        cpus?: string;
+      };
+    };
   };
   watcher: { poll_seconds: number; bot_logins: string[] };
 }
@@ -131,6 +144,12 @@ export function validateConfig(raw: unknown): AgentflowConfig {
     if (!modes.has(mode)) problems.push(`execution.repos.${repo} は local か cloud`);
   }
   if (c.execution?.cloud?.network === "full") problems.push("execution.cloud.network を full にしない");
+  if (c.execution?.local && !["limited", "none"].includes(c.execution.local.network)) {
+    problems.push("execution.local.network は limited か none（34）");
+  }
+  if (c.execution?.local && !["dry-run", "docker"].includes(c.execution.local.runner)) {
+    problems.push("execution.local.runner は dry-run か docker");
+  }
   if (c.execution?.cloud?.auto_fix) problems.push("execution.cloud.auto_fix は使わない（返信があなたの名前で付く）");
   if ((c.approvals?.human_required ?? []).includes("merge")) {
     // マージは承認の種類ではなく、常に人がする
@@ -149,4 +168,18 @@ export function loadConfig(path = process.env.AGENTFLOW_CONFIG ?? "agentflow.yml
 /** タスクの作業場所を決める。タスクの指定、リポジトリの指定、既定値の順。 */
 export function execModeFor(cfg: AgentflowConfig, repo: string, requested?: ExecMode | null): ExecMode {
   return requested ?? cfg.execution.repos[repo] ?? cfg.execution.default;
+}
+
+/** docker のランナーの既定値を埋める。 */
+export function dockerSettings(cfg: AgentflowConfig) {
+  const d = cfg.execution.local.docker ?? {};
+  return {
+    image: d.image ?? "agentflow-agent:latest",
+    internalNetwork: d.internal_network ?? "agentflow-agents",
+    proxyUrl: d.proxy_url ?? "http://agentflow-egress:3128",
+    memory: d.memory ?? "4g",
+    cpus: d.cpus ?? "2",
+    maxRunMinutes: cfg.execution.local.max_run_minutes ?? 60,
+    worktreesDir: cfg.execution.local.worktrees_dir ?? ".worktrees",
+  };
 }
