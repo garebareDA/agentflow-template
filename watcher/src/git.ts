@@ -139,16 +139,32 @@ export async function pushLocal(worktree: string, humanRepo: string, branch: str
 }
 
 /**
- * 手元だけで回すときの作業用の写し。worktree はここから作り、エージェントには写しの .git だけを渡す。
- * 人のリポジトリ（origin）はコンテナに渡さないので、エージェントは人の main を動かせない。
+ * 作業用の写し。worktree はここから作り、エージェントには写しの .git だけを渡す。
+ * 人のリポジトリ（repositories/<名前>）はコンテナに渡さないので、エージェントは人の main やブランチ、設定を動かせない。
+ * 手元だけのときは origin が人のリポジトリ。GitHub と一緒のときは origin を GitHub（人のリポジトリと同じ URL）にする。
  */
-export async function ensureMirror(humanRepo: string, mirrorDir: string): Promise<string> {
+export async function ensureMirror(humanRepo: string, mirrorDir: string, originUrl?: string): Promise<string> {
   const dir = resolve(mirrorDir);
   if (!existsSync(join(dir, ".git"))) {
     mkdirSync(resolve(dir, ".."), { recursive: true });
+    // 人のリポジトリから写す（ネットワークを使わない）。GitHub のときは、この後 origin を付け替える
     await git(resolve(mirrorDir, ".."), ["clone", "--quiet", "--no-checkout", resolve(humanRepo), dir]);
   }
+  if (originUrl && (await git(dir, ["remote", "get-url", "origin"])) !== originUrl) {
+    await git(dir, ["remote", "set-url", "origin", originUrl]);
+    await git(dir, ["fetch", "--quiet", "--prune", "origin"]);
+  }
   return dir;
+}
+
+/** worktree の .git ファイルが、commonDir の worktrees/ の下を指しているか（読むだけで、git は動かさない）。 */
+export function pointsInto(path: string, commonDir: string): boolean {
+  try {
+    const m = /^gitdir:\s*(.+)$/.exec(readFileSync(join(path, ".git"), "utf8").trim());
+    return !!m && dirname(resolve(path, m[1]!)) === resolve(commonDir, "worktrees");
+  } catch {
+    return false;
+  }
 }
 
 export async function removeWorktree(repoDir: string, path: string): Promise<void> {

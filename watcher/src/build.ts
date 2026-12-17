@@ -1,6 +1,6 @@
 // ビルダーの1回の実行: worktree を用意し、エージェントを動かし、結果を確かめて
 // push と PR を出す。push と PR は watcher だけがする（エージェントはトークンを持たない）。
-import type { CiRunner } from "./local-ci.js";
+import { rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type pg from "pg";
 import { dockerSettings, draftUntilApproved, isLocalRepo, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
@@ -10,10 +10,12 @@ import {
   criteriaFor, finishRun, heartbeat, openReviewItems, setFields, startRun, transition, type Task,
 } from "../../taskdb/src/tasks.js";
 import {
-  commitsAhead, commonDirOf, diffStat, ensureMirror, ensureWorktree, headSha, isDirty, parseRemote, pushBranch, pushLocal,
+  commitsAhead, commonDirOf, diffStat, ensureMirror, ensureWorktree, git, headSha, isDirty, listWorktreeDirs, parseRemote,
+  pointsInto, pushBranch, pushLocal,
 } from "./git.js";
 import type { GitHub } from "./github.js";
 import type { LinearSource } from "./linear.js";
+import type { CiRunner } from "./local-ci.js";
 import { checkChanges, guardProblems } from "./guard.js";
 import { buildPrompt } from "./prompt.js";
 import { takeProposals } from "./proposals.js";
@@ -45,8 +47,36 @@ export function repoDir(root: string, repo: RepoConfig): string {
  * その写し（<worktrees_dir>/_mirror/<名前>）から作る。写しの origin は人のリポジトリ。
  */
 export async function workRepo(root: string, cfg: AgentflowConfig, repo: RepoConfig): Promise<string> {
-  if (!isLocalRepo(repo)) return repoDir(root, repo);
-  return ensureMirror(repoDir(root, repo), resolve(root, dockerSettings(cfg).worktreesDir, "_mirror", repo.name));
+  const mirror = resolve(root, dockerSettings(cfg).worktreesDir, "_mirror", repo.name);
+  if (isLocalRepo(repo)) return ensureMirror(repoDir(root, repo), mirror);
+  const dir = await ensureMirror(repoDir(root, repo), mirror, await originOf(root, repo));
+  await retireLegacy(root, cfg, repo);
+  return dir;
+}
+
+/** GitHub のときの写しの origin。人のリポジトリの origin と同じ URL にする（取ってくる先と認証のしかたが今までと同じになる）。 */
+async function originOf(root: string, repo: RepoConfig): Promise<string> {
+  try {
+    return await git(repoDir(root, repo), ["remote", "get-url", "origin"]);
+  } catch {
+    return repo.remote!;   // 人のリポジトリに origin がない
+  }
+}
+
+const retired = new Set<string>();
+
+/**
+ * 前の版は、GitHub のリポジトリの worktree を人のリポジトリから作っていた。残っていたら、watcher を起こして
+ * 最初に一度だけ片付ける（ブランチは GitHub にあるので、次の実行が写しから作り直す）。
+ */
+async function retireLegacy(root: string, cfg: AgentflowConfig, repo: RepoConfig): Promise<void> {
+  const human = repoDir(root, repo);
+  if (retired.has(human)) return;
+  retired.add(human);
+  for (const path of listWorktreeDirs(resolve(root, dockerSettings(cfg).worktreesDir), repo.name)) {
+    if (!pointsInto(path, join(human, ".git"))) continue;
+    await git(human, ["worktree", "remove", "--force", path]).catch(() => rmSync(path, { recursive: true, force: true }));
+  }
 }
 
 /** 実行の結果から、次の状態を決める（git を見る前の判断）。 */

@@ -104,7 +104,7 @@ nix flake check      # 型の確認と、DB を使わない試験
 5. `agentflow.yml` の `execution.local.runner` を `docker` にして、人がコミット。
 
 watcher は PC の上で動かします（`npm run watch`）。1つのタスクの流れ:
-- `repositories/<名前>` から `.worktrees/` にタスク用の worktree を作る
+- `repositories/<名前>` の写し（`.worktrees/_mirror/<名前>`、origin は人のリポジトリと同じ GitHub）から、`.worktrees/` にタスク用の worktree を作る。人のリポジトリの `.git` はコンテナに渡さないので、エージェントは人のブランチや設定に触れません。前の版が人のリポジトリから作った worktree は、watcher を起こした最初の回に片付けます（ブランチは GitHub にあるので、次の実行が写しから作り直します）
 - コンテナに渡すのは、その worktree、テンプレートの AGENTS.md と .claude/（読み取り専用）、Claude の認証だけ。GitHub と DB の接続情報は渡さない
 - エージェントはコミットして `/out/result.json` に報告を書く
 - watcher が差分を確かめる。守るパス、依存パッケージのファイル、上限を超える差分があれば push せず needs_human にする
@@ -330,5 +330,4 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 
 ## まだ作っていないもの
 - cloud のランナー
-- GitHub と一緒に使うときも、手元と同じように写しから worktree を作る（今は repositories/<名前> の .git をコンテナに渡す。config と hooks は読み取り専用）
 - メモリのベクトル検索（今は全文検索）
