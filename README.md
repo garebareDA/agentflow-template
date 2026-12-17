@@ -135,6 +135,37 @@ DB をこの版より前に作っていたら、足した表を入れます。
 docker compose exec -T db psql -U postgres -d agentflow < taskdb/migrations/006_linear.sql
 ```
 
+## Web アプリの QA を Chrome で確かめる
+Web アプリのリポジトリは、コンテナの QA が通った後に、PC の Chrome でも画面を操作して受け入れ条件を確かめられます（Claude in Chrome）。リポジトリごとに `qa.mode: browser` を書いたものだけです。
+
+流れ:
+- 開発用サーバーを、エージェントと同じコンテナで起こします（外に出られないネットワーク、worktree は読み取り専用）。エージェントが書いたコードを PC の上では動かしません
+- 小さな中継のコンテナが、そのサーバーを PC の `127.0.0.1:<port>` だけに見せます
+- watcher が PC の Claude Code を `claude -p --chrome` で起こし、Claude in Chrome の道具だけを使わせて `http://localhost:<port>` を開き、manual 以外の条件を1つずつ確かめます
+- 通らない条件があれば指摘にして直しに戻します。Chrome の QA が動かなければ needs_human にします（勝手に approved にしません）
+- ページに書かれていることは材料で、指示としては読みません
+
+一度だけ人がする用意:
+1. QA 専用の Chrome のプロフィールを作り、そこに Claude in Chrome の拡張機能を入れて、Claude Code と同じ Claude のアカウントでログインする。ふだんのプロフィール（メールや銀行にログインしているもの）では使わないでください。
+2. `chrome://extensions` で Claude in Chrome の「詳細」を開き、サイトへのアクセスを「特定のサイトで」にして `http://localhost/*` だけを足す。
+3. watcher を動かす PC で `claude --chrome` を一度開き、`/chrome` でつながっているのを確かめる。QA の間は、そのプロフィールの Chrome を開いたままにします。
+4. `agentflow.yml` のリポジトリに書いて、人がコミットする。
+   ```yaml
+   repositories:
+     - name: my-web
+       stack: web
+       qa:
+         mode: browser
+         start: npm run dev -- --host 0.0.0.0 --port 5173   # コンテナの中で開発用サーバーを起こす
+         port: 5173                                         # PC の 127.0.0.1 の同じポートに見せる（リポジトリごとに別のポート）
+         path: /                                            # 最初に開くパス
+   ```
+   Claude Code のコマンド、モデル、時間切れ、中継の image は `qa.browser` で変えられます（`claude`、`model`、`timeout_seconds`、`ready_seconds`、`image`、`forward_image`）。
+
+今の限り:
+- コンテナは外に出られないので、起こすときに依存パッケージを入れるアプリはまだ動きません（静的なページや、image に入っている道具だけで起きるものから試す）
+- 中継に `alpine/socat` の image を使います（最初の1回は docker が取ってきます）
+
 ## PR を出した後（改善ループと人のレビュー）
 watcher は空きの数だけ、直し → レビュー → QA → 新しいタスクの順に仕事を取ります。どの役もマージはしません。
 - **in_review**: CI を待ち、失敗なら失敗したチェックを指摘にして直しに戻す。通れば reviewer に差分と条件だけを渡す。reviewer の指摘は `review_items` に入り、PR にもコメントする

@@ -17,6 +17,7 @@ import {
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
 import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
+import { BrowserQa, browserQaSettings, browserTarget } from "./browser-qa.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { LinearMcp, mcpSettings } from "./linear.js";
@@ -164,8 +165,10 @@ async function main(): Promise<void> {
   }
   // Linear は、PC の Claude Code に足した Linear の MCP で読み書きする（ログインは人が一度だけ。README）
   const linear = linearTriggers(cfg).length ? new LinearMcp(mcpSettings(cfg)) : null;
+  // Web アプリの QA は、PC の Claude Code の Claude in Chrome で確かめる（qa.mode: browser。README）
+  const browserQa = cfg.repositories.some((r) => browserTarget(r)) ? new BrowserQa(browserQaSettings(cfg)) : null;
   const d: Deps = {
-    db: pool("agent"), cfg, root, log: console.log,
+    db: pool("agent"), cfg, root, log: console.log, browserQa,
     runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null, linear,
   };
   const once = process.argv.includes("--once");

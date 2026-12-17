@@ -11,6 +11,7 @@ import {
 import { ACTOR, judgeRun, workRepo, type Deps } from "./build.js";
 import { commonDirOf, ensureWorktree, git } from "./git.js";
 import { parseRemote } from "./git.js";
+import { browserTarget } from "./browser-qa.js";
 import { buildPrompt } from "./prompt.js";
 import { ciState, qaDecision, reviewDecision } from "./rules.js";
 import type { AgentReport, Role } from "./runner.js";
@@ -229,6 +230,34 @@ export async function runQa(d: Deps, task: Task): Promise<void> {
   if (next === "fix") {
     await addItems(d, task, "qa", result.items);
     return backToFix(d, task, ctx.version, `QA で ${result.items.length} 件の条件が通らなかった`);
+  }
+
+  // Web アプリは、PC の Chrome でも画面を操作して確かめる（qa.mode: browser）
+  const target = browserTarget(ctx.repo);
+  if (target) {
+    const asked = criteria.filter((c) => c.kind !== "manual").map((c) => ({ idx: c.idx, body: c.body }));
+    if (!d.browserQa) {
+      await transition(d.db, task.id, ctx.version, "needs_human", ACTOR, "Chrome の QA を動かせない（watcher に用意がない）");
+      return;
+    }
+    let b;
+    try {
+      b = await d.browserQa.run(task.id, wt.path, target, asked);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      await transition(d.db, task.id, ctx.version, "needs_human", ACTOR, `Chrome の QA が動かなかった: ${why.slice(0, 300)}`);
+      await notify(d, task, "needs-human", `Chrome での QA が動きませんでした。Chrome と Claude in Chrome がつながっているか、開発用サーバーが起きるかを見てください。\n\n${why}`);
+      return;
+    }
+    d.log(`${task.id}: Chrome の QA: 通った ${b.passed.length} 件、通らない ${b.failed.length} 件。${b.summary}`);
+    if (b.failed.length) {
+      for (const f of b.failed) {
+        await d.db.query("update acceptance_criteria set passed = false, checked_by = 'qa' where task_id = $1 and idx = $2", [task.id, f.idx]);
+      }
+      const items = b.failed.map((f) => `受け入れ条件 #${f.idx} が Chrome で通らない: ${f.reason}`);
+      await addItems(d, task, "qa", items);
+      return backToFix(d, task, ctx.version, `Chrome の QA で ${items.length} 件の条件が通らなかった`);
+    }
   }
   await setFields(d.db, task.id, ctx.version, { qa_sha: wt.head }).then((v) => { ctx.version = v; });
   if (next === "wait_manual") {
