@@ -197,6 +197,14 @@ npm run af-admin -- queue                              # 承認待ち（agent_ta
 npm run af-admin -- approve --request 12 --by <自分>
 ```
 
+## 受け入れ条件のないタスクを、プランナーに分けてもらう
+`agentflow.yml` の `planner.enabled` を true にすると、受け入れ条件のないタスク（`- [ ] 条件` のない Issue や Linear のチケット、条件を書かずに `agentflow task create` したもの）を needs_human にせず、プランナーに回します。
+
+- プランナーはリポジトリと `docs/product.md` を読むだけで、コードは変えない（コミットしても捨てる）。ほかの仕事がないときに動き、1つのタスクで1回だけ
+- 1つの PR で終わる大きさに分け、条件つきの子タスクとして proposed で作る（5件まで）。どれも承認待ち（agent_task）に載り、`agentflow-admin approve` するまで取られない
+- 親タスクは needs_human になり、承認待ちを見るよう書き残す。分けられなかったときは、プランナーが決めてほしいことを書く
+- Linear のチケットは、今はタイトルだけを材料に渡す
+
 ## コマンド
 エージェント用（`agentflow`）:
 - `task create | list | claim | heartbeat | move`（`npm run af -- ...` で `.env` を読んで動く）

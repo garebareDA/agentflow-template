@@ -213,6 +213,26 @@ export async function claimStage(
   return r.rows[0] ?? null;
 }
 
+/**
+ * プランナーに渡すタスクを取る。受け入れ条件のない proposed のタスクで、まだプランナーが動いていないもの。
+ * エージェントが提案した子タスク（agent#）は条件つきなので入らない。
+ */
+export async function claimPlan(db: Q, leaseMinutes: number, exclude: string[] = []): Promise<Task | null> {
+  const r = await db.query<Task>(
+    `update tasks set assignee = 'planner', assignee_type = 'agent', lease_until = now() + make_interval(mins => $1)
+      where id = (select t.id from tasks t
+                   where t.status = 'proposed' and t.assignee is null and coalesce(t.source, '') not like 'agent#%'
+                     and not exists (select 1 from acceptance_criteria c where c.task_id = t.id)
+                     and not exists (select 1 from runs r where r.task_id = t.id and r.role = 'planner')
+                     and not (t.id = any($2::text[]))
+                   order by t.priority, t.due_on nulls last, t.created_at
+                   limit 1 for update skip locked)
+      returning *`,
+    [leaseMinutes, exclude],
+  );
+  return r.rows[0] ?? null;
+}
+
 /** 指摘を直す実行のために、レビューから戻ってきたタスクを取る。試行回数は増やさない。 */
 export async function claimFix(db: Q, leaseMinutes: number, exclude: string[] = []): Promise<Task | null> {
   const r = await db.query<Task>(
@@ -242,7 +262,7 @@ export async function busyAgents(db: Q): Promise<number> {
 export async function expireStageLeases(db: Q): Promise<number> {
   const r = await db.query(
     `update tasks set assignee = null, assignee_type = null, lease_until = null
-      where status in ('in_review', 'qa', 'approved') and assignee_type = 'agent' and lease_until < now()`);
+      where status in ('proposed', 'in_review', 'qa', 'approved') and assignee_type = 'agent' and lease_until < now()`);
   return r.rowCount ?? 0;
 }
 

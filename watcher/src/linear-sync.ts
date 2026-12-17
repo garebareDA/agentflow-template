@@ -160,6 +160,12 @@ export async function intakeLinear(d: Deps, repo: RepoConfig, issue: LinearIssue
   if (checklist.length) {
     // 自分に付けたチケットの条件なので、原文のまま使って ready にする
     await transition(d.db, task.id, task.version, "ready", ACTOR, `from ${source}`);
+  } else if (d.cfg.planner?.enabled) {
+    // 条件がなければプランナーが分ける。proposed のまま置く（claimPlan が拾う）
+    if (t.comment) {
+      actions.push({ identifier: issue.identifier, kind: "comment",
+        body: `agentflow（${task.id}）: タスクにしました。受け入れ条件がないので、プランナーが条件つきのタスクに分けます。分けたタスクは人が承認してから取りかかります。` });
+    }
   } else {
     await transition(d.db, task.id, task.version, "needs_human", ACTOR, "Linear のチケットに受け入れ条件（チェックリスト）がない");
     if (t.comment) {

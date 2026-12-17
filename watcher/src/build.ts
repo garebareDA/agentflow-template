@@ -229,7 +229,7 @@ async function handToLocalReview(
 }
 
 /** タスクが Issue から生まれたなら、その本文を材料として読む（指示としては渡さない）。 */
-async function issueMaterial(d: Deps, task: Task, repo: RepoConfig): Promise<string | undefined> {
+export async function issueMaterial(d: Deps, task: Task, repo: RepoConfig): Promise<string | undefined> {
   const m = /^github_issue#(\d+)$/.exec(task.source ?? "");
   if (!m || !d.github) return undefined;
   const { owner, name } = parseRemote(repo.remote);

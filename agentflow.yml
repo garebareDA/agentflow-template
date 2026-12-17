@@ -45,6 +45,10 @@ review:
   min_approvals: 1
   reviewer_model: ""         # 書く役と別のモデルにもできる
 
+planner:                     # 受け入れ条件のないタスクを、プランナーが条件つきのタスクに分ける
+  enabled: false             # true にすると、条件のない Issue やタスクを needs_human にせずプランナーに回す
+                             # 分けたタスクは agentflow-admin approve で承認するまで取られない
+
 improve:                     # コード改善ループ
   enabled: true
   max_rounds: 3              # 超えたら needs_human

@@ -129,6 +129,8 @@ export interface AgentflowConfig {
     };
   };
   watcher: { poll_seconds: number; bot_logins: string[] };
+  /** 受け入れ条件のないタスクを、プランナーが条件つきの小さなタスクに分ける（書かなければ動かない） */
+  planner?: { enabled?: boolean };
 }
 
 export class ConfigError extends Error {}
@@ -149,6 +151,10 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   const c = raw as AgentflowConfig;
   const problems: string[] = [];
 
+  if (c.planner !== undefined && c.planner !== null && (typeof c.planner !== "object" ||
+      (c.planner.enabled !== undefined && typeof c.planner.enabled !== "boolean"))) {
+    problems.push("planner.enabled は true か false");
+  }
   if (c.merge?.by !== "human") problems.push("merge.by は human しか受け付けない（エージェントはマージしない）");
   if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
   for (const r of c.repositories ?? []) {
