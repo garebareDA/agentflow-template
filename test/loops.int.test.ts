@@ -96,9 +96,9 @@ class FakeGitHub extends GitHub {
     return { number: n, title: "元の Issue", body: "本文", user: { login: "garebareDA" }, labels: [], assignees: [],
       created_at: "", updated_at: "", state: "open" };
   }
-  override async createIssue(_o: string, _r: string, p: { title: string; body: string }): Promise<{ html_url: string }> {
+  override async createIssue(_o: string, _r: string, p: { title: string; body: string }): Promise<{ number: number; html_url: string }> {
     this.issues.push(p);
-    return { html_url: "https://example.test/issue" };
+    return { number: 900 + this.issues.length, html_url: "https://example.test/issue" };
   }
   override async listClosedPrs(): Promise<PullRequest[]> { return this.closed; }
   override async listCommitsSince(): Promise<Commit[]> { return this.commits; }

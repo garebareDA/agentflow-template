@@ -1,10 +1,14 @@
 # 手動実行だけ（G2）。ストア公開は人がする。ここはビルドを作るまで。
+# 実行前に、人が agentflow-admin release approve で署名した承認を確かめる。
 name: release
 on:
   workflow_dispatch:
     inputs:
       task_id:
         description: リリースするタスクの ID
+        required: true
+      approval:
+        description: agentflow-admin release approve が出した承認（署名つき）
         required: true
 permissions:
   contents: read
@@ -16,7 +20,30 @@ jobs:
         with:
           lfs: true
       - name: 人の承認を確かめる
-        run: echo "TODO: approvals 表で kind=release の承認を確かめる（これから作る）" && exit 1
+        # agentflow-admin release approve が出した署名を、リポジトリに置いた公開鍵で確かめる（G2）
+        env:
+          APPROVAL: ${{ inputs.approval }}
+          TASK_ID: ${{ inputs.task_id }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pub=.github/agentflow-release.pub
+          fail() { echo "::error::$1"; exit 1; }
+          [ -f "$pub" ] || fail "$pub がない（agentflow-admin release key の公開鍵を置く）"
+          case "$APPROVAL" in *.*.*|"") fail "承認の形が違う" ;; *.*) ;; *) fail "承認の形が違う" ;; esac
+          d=$(mktemp -d)
+          unb64() { local s="${1//-/+}"; s="${s//_//}"; while [ $(( ${#s} % 4 )) -ne 0 ]; do s="$s="; done; printf '%s' "$s" | base64 -d; }
+          unb64 "${APPROVAL%%.*}" > "$d/text" || fail "承認の形が違う"
+          unb64 "${APPROVAL#*.}" > "$d/sig" || fail "承認の形が違う"
+          openssl pkeyutl -verify -pubin -inkey "$pub" -rawin -in "$d/text" -sigfile "$d/sig" > /dev/null 2>&1 || fail "署名が合わない"
+          get() { sed -n "s/^$1=//p" "$d/text"; }
+          [ "$(head -n 1 "$d/text")" = "agentflow-release-v1" ] || fail "版が違う"
+          [ "$(get repo)" = "$REPO" ] || fail "リポジトリが違う"
+          [ "$(get task)" = "$TASK_ID" ] || fail "タスクが違う"
+          [ "$(get sha)" = "$SHA" ] || fail "コミットが違う（承認の後に main が進んだ）"
+          [ "$(get exp)" -ge "$(date +%s)" ] || fail "承認の期限が切れた"
+          echo "承認した人: $(get by)、タスク: $TASK_ID、コミット: $SHA"
       - uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}

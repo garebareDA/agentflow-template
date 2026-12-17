@@ -61,9 +61,9 @@ Claude Code をこのフォルダで開き `/setup` と打つと、この手順�
 - approved の前にマージすると、警告を残して needs_human にします。マージせずにブランチを消すと needs_human にします
 - スカッシュや cherry-pick でマージしたときは、`npm run af-admin -- task merged --task <id> --by <名前>` で記録します
 
-DB をこの版より前に作っていたら、足した列を入れます（新しく作るときは自動で入ります）。
+DB をこの版より前に作っていたら、`npm run local:up`（または `scripts/db-migrate.sh`）が足りないマイグレーションを入れます。新しく作るときは自動で入ります。入れた記録（`schema_migrations`）がない前の版の DB は、一度だけ入れてある番号を書きます。
 ```bash
-docker compose exec -T db psql -U postgres -d agentflow < taskdb/migrations/005_local.sql
+scripts/db-migrate.sh --baseline 006   # 006 まで入れてあるとき
 ```
 
 ### Nix で道具をそろえる
@@ -130,10 +130,38 @@ Linear は公式の Linear MCP 経由で読み書きします。API キーは要
 - 状態を動かすときとコメントするときは、watcher が決めたチケットの番号、状態の名前、定型の文だけを渡し、`linear.write_tools` の道具だけを使わせます（既定は `list_issue_statuses`、`update_issue`、`create_comment`）。Linear の MCP の道具の名前が変わって書けなくなったら、`/mcp` で道具の名前を見て `write_tools` を直します
 - 書けなかった操作は、次の回にもう一度します
 
-DB をこの版より前に作っていたら、足した表を入れます。
-```bash
-docker compose exec -T db psql -U postgres -d agentflow < taskdb/migrations/006_linear.sql
+DB をこの版より前に作っていたら、`scripts/db-migrate.sh` で足した表を入れます（「手元で動かす」の終わりを見る）。
+
+## 決まった時刻と、ファイルの変更でタスクを作る
+`agentflow.yml` の `triggers` に書くと、watcher がタスクを作ります。手元だけのリポジトリでも、GitHub のリポジトリでも使えます。
+
+- `schedule`: cron の時刻ごとにタスクを1つ作ります（`分 時 日 月 曜日`、PC の時刻）。定期の見直しや依存の更新に
+- `file_change`: リポジトリの main（`default_branch`、`branch` で変えられる）で、`paths` のファイルが変わったらタスクを1つ作ります。エージェントのブランチは見ず、人がマージして main が変わったときだけです
+
+```yaml
+triggers:
+  - type: schedule
+    name: weekly-deps
+    cron: "0 9 * * 1"
+    repo: hello
+    title: 依存パッケージの更新を確かめる
+    body: 古くなった依存を一覧にして、上げてよいものだけ上げる
+    criteria: [テストがすべて通る]
+  - type: file_change
+    name: product
+    repo: hello
+    paths: [docs/product.md]
+    title: docs/product.md の変更に合わせて、残りのタスクと README を見直す
+    criteria: [README の説明が docs/product.md と食い違っていない]
 ```
+
+決まり:
+- 題、説明、受け入れ条件は設定に書きます。条件があれば ready、なければ needs_human にします
+- 書く役には、`body` と、`file_change` なら変わったファイルの一覧を材料として渡します。コミットの文は渡しません（エージェントが書いたものもあるため）
+- 最初の1回は今の時刻か main の先頭を覚えるだけです。PC が止まっていた間の時刻は、まとめて1つだけ作ります
+- 前に作ったタスクが終わっていなければ、新しく作りません（`skip_if_open: false` で毎回作る）
+- 1時間に作るタスクの数は `trigger_policy.max_tasks_per_hour` までです。超えた分は次の回に作ります
+- `file_change` で、エージェントが変えるファイルを見ると、マージのたびにタスクが生まれ続けます。人が書くファイル（`docs/product.md` など）に絞ってください
 
 ## Web アプリの QA を Chrome で確かめる
 Web アプリのリポジトリは、コンテナの QA が通った後に、PC の Chrome でも画面を操作して受け入れ条件を確かめられます（Claude in Chrome）。リポジトリごとに `qa.mode: browser` を書いたものだけです。
@@ -185,6 +213,51 @@ GitHub との同期（PC は外から届かないので、`watcher.poll_seconds`
 
 1日1回（`merge.audit_bot_merges: daily`）、許可した人以外がマージした PR と、PR を通らずに既定のブランチへ入ったコミットを探し、見つけたら警告の Issue を立てます。
 
+## 承認待ちを1日1回まとめて見る
+watcher は毎日 `notify.digest.hour` 時（PC の時刻、既定 9 時）を過ぎた最初の回に、人が止めているものを1つの一覧にします。
+- マージ待ち（approved）、manual の条件を確かめる待ち、needs_human とその理由、人の承認待ち
+- いつも watcher のログと `.worktrees/_digest/<日付>.md` に書きます
+- `notify.digest.repo` に GitHub のリポジトリを書くと、`agentflow-digest` ラベルの Issue に毎日コメントします（なければ作ります）。GitHub の通知で届きます
+- 待っているものがない日は知らせません。止めるときは `notify.digest: false`
+
+```yaml
+notify:
+  via: [github]
+  digest:
+    hour: 9
+    repo: my-web
+```
+
+## エージェントが学んだことと、見つけた作業
+コンテナのエージェントは DB に触れないので、結果（`/out/result.json`）に提案を書きます。watcher がそれを DB に入れます。どれも proposed で入り、承認されるまで使われません。
+
+- `memories`（5件まで）: 次のタスクでも役に立つ学び。範囲は `task`、`repo`、`stack` のどれか（global は人だけが足す）。権限や守るパスに触れる内容は断る
+  - そのタスクのレビュアーには、提案されたメモリも見せる。レビューを通ると、断られなかったものが active になる（書いた役とは別の役が承認する）
+  - Issue など外の文を材料にしたタスクから出たメモリは external になり、レビュアーでは通さず、承認待ちに載る
+- `tasks`（5件まで、受け入れ条件つき）: タスクの外で見つけた作業。親タスクの子として proposed で作り、承認待ちに載る。深さの上限と、1時間に作れる数の上限（`trigger_policy`）を守る
+  - `agentflow-admin approve --request <id>` で承認すると、条件が必須になって ready になる。`reject` なら proposed のまま残し、取られない
+
+```sh
+npm run af-admin -- queue                              # 承認待ち（agent_task、memory）を見る
+npm run af-admin -- approve --request 12 --by <自分>
+```
+
+## 受け入れ条件のないタスクを、プランナーに分けてもらう
+`agentflow.yml` の `planner.enabled` を true にすると、受け入れ条件のないタスク（`- [ ] 条件` のない Issue や Linear のチケット、条件を書かずに `agentflow task create` したもの）を needs_human にせず、プランナーに回します。
+
+- プランナーはリポジトリと `docs/product.md` を読むだけで、コードは変えない（コミットしても捨てる）。ほかの仕事がないときに動き、1つのタスクで1回だけ
+- 1つの PR で終わる大きさに分け、条件つきの子タスクとして proposed で作る（5件まで）。どれも承認待ち（agent_task）に載り、`agentflow-admin approve` するまで取られない
+- 親タスクは needs_human になり、承認待ちを見るよう書き残す。分けられなかったときは、プランナーが決めてほしいことを書く
+- Linear のチケットは、今はタイトルだけを材料に渡す
+
+## リリースする（人だけ）
+`release.yml` は手動実行だけで、実行の前に人の承認を確かめます。承認は、人だけが持つ鍵で「このリポジトリの、このコミットを、このタスクとして出してよい」に署名したものです。エージェントには鍵を渡さないので、エージェントが release.yml を動かしても止まります。
+
+1. 鍵を作る（1回だけ）: `npm run af-admin -- release key`。秘密鍵は `~/.config/agentflow/` に置かれる。表示された公開鍵を、リリースする各リポジトリの `.github/agentflow-release.pub` に置いてコミットする
+2. タスクが merged になったら承認する: `npm run af-admin -- release approve --task <id> --by <自分>`。今の既定のブランチの先頭に、24 時間（`--hours`）の期限つきで署名し、`gh workflow run` のコマンドを出す
+3. そのコマンドを自分で動かす。release.yml は署名、リポジトリ、タスク、コミット、期限を確かめてから動く。承認の後に main が進んでいたら止まるので、承認し直す
+4. 出したら記録する: `npm run af-admin -- release done --task <id> --by <自分>`（released になる）
+
 ## コマンド
 エージェント用（`agentflow`）:
 - `task create | list | claim | heartbeat | move`（`npm run af -- ...` で `.env` を読んで動く）
@@ -194,12 +267,13 @@ MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | 
 
 人用（`agentflow-admin`、`HUMAN_DATABASE_URL` が要る。`npm run af-admin -- ...`）:
 - `queue`: 承認待ちの一覧
-- `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリなど
+- `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリ、エージェントが提案したタスクとメモリなど
 - `criterion approve`: 受け入れ条件の承認
 - `criterion check --pass | --fail --reason ...`: manual の条件を確かめた結果。通らなければ直しに戻す
 - `tests lock`: main で失敗することを確かめた受け入れテストを固定（ハッシュを記録）
 - `review add`: 手元だけのとき、人のレビューの指摘を足して直しに戻す
 - `task merged`: 手元でスカッシュなどでマージしたときに merged と記録する
+- `release key | approve | done`: リリースの鍵、承認の署名、released の記録
 - `settings sync`: agentflow.yml を DB に同期（人のコミットのときだけ）
 
 ## テスト
@@ -217,21 +291,17 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `taskdb/migrations/` | スキーマ、状態の遷移、権限の分離、DB 側のチェック |
 | `taskdb/cli/`、`taskdb/admin-cli/` | エージェント用と人用の CLI |
 | `taskdb/mcp/` | タスクとメモリを扱う MCP サーバー（agent ロールだけ） |
-| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub と Linear との同期、毎日の確認（マージのコードはない） |
+| `watcher/` | タスクを取り、エージェントに渡し、push と PR を出す。改善ループ、GitHub と Linear との同期、schedule と file_change のトリガー、毎日の確認と承認待ちのまとめ（マージのコードはない） |
 | `runner/` | エージェントのコンテナと、外への出口（Claude の API だけ通す） |
 | `.claude/` | planner、builder、reviewer、qa、release、test-writer の定義、禁止コマンド、タスク分けのスキル |
 | `.claude/skills/setup/` | 人が手元で準備するときの `/setup` スキル |
 | `flake.nix`、`.envrc` | Nix の開発シェルと、watcher と CLI のビルド |
 | `stacks/` | Web と Unity 用の ci.yml、release.yml、AGENTS.md への追記、product.md のひな形 |
-| `scripts/` | 手元で動かす準備（`local-env.sh`、`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、バックアップ、DB の試験 |
+| `scripts/` | 手元で動かす準備（`local-env.sh`、`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、マイグレーション（`db-migrate.sh`）、バックアップ、DB の試験 |
 
 ## まだ作っていないもの
 - Linear のコメントを、指摘として改善ループに取り込む（今は GitHub の PR のレビューだけ）
-- docker のエージェントからメモリやタスクの提案を受け取る仕組み（今はコンテナから DB に触れない）
 - cloud のランナー
 - 手元だけのときの CI（今は qa がコンテナの中でテストを動かす）と、コンテナの中での依存パッケージの取得
 - GitHub と一緒に使うときも、手元と同じように写しから worktree を作る（今は repositories/<名前> の .git をコンテナに渡す。config と hooks は読み取り専用）
-- 承認待ちを1日1回まとめて知らせる仕組み（今は `agentflow-admin queue` で見る）
-- `schedule` と `file_change` のトリガー
-- release.yml の承認チェック
 - メモリのベクトル検索（今は全文検索）

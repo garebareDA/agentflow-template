@@ -2,26 +2,31 @@
 // agentflow-watch: 定期的に GitHub と DB を見て、片付けと割り当てをする。
 //   - GitHub と同期する: 人のマージ、閉じた PR、人のレビュー、Issue、担当者（sync.ts）
 //   - 1日1回、許可した人以外のマージや直接の push がないか確かめる（audit.ts）
+//   - 1日1回、承認待ちをまとめて知らせる（digest.ts）
 //   - 期限切れのリースを外す、回数と金額の上限を超えたタスクを needs_human にする
 //   - 使い終わった worktree を片付ける（15）
 //   - 空きの数だけ、直し → レビュー → QA → 新しいタスクの順に取って動かす
 //   - 手元だけで回すリポジトリでは、人が手元でマージしたかを確かめる（syncLocal）
+//   - schedule と file_change のトリガーでタスクを作る（triggers.ts）
 // watcher はマージの処理を持たない（32）。
 import { resolve } from "node:path";
 import type pg from "pg";
 import { dockerSettings, execModeFor, isLocalRepo, loadConfig, type AgentflowConfig } from "../../taskdb/src/config.js";
 import { pool } from "../../taskdb/src/db.js";
 import {
-  busyAgents, claimFix, claimNext, claimStage, costForTask, costToday, enforceLimits, expireLeases,
+  busyAgents, claimFix, claimNext, claimPlan, claimStage, costForTask, costToday, enforceLimits, expireLeases,
   expireStageLeases, runsToday, transition, type Task,
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
+import { dailyDigest } from "./digest.js";
 import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
 import { BrowserQa, browserQaSettings, browserTarget } from "./browser-qa.js";
+import { runPlanner } from "./plan.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { LinearMcp, mcpSettings } from "./linear.js";
 import { linearTriggers, syncLinear } from "./linear-sync.js";
+import { syncFileChanges, syncSchedules } from "./triggers.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
 import { DockerRunner, DryRunner, type Runner } from "./runner.js";
@@ -87,7 +92,13 @@ export async function claimWork(
     if (qa) return { task: qa, run: runQa };
   }
   const next = await claimNext(d.db, "builder", lease);
-  return next ? { task: next, run: dispatch } : null;
+  if (next) return { task: next, run: dispatch };
+  // ほかの仕事がないときだけ、条件のないタスクをプランナーに分けてもらう
+  if (d.cfg.planner?.enabled) {
+    const plan = await claimPlan(d.db, lease, exclude);
+    if (plan) return { task: plan, run: runPlanner };
+  }
+  return null;
 }
 
 export async function tick(d: Deps): Promise<void> {
@@ -96,7 +107,10 @@ export async function tick(d: Deps): Promise<void> {
   await step(d, "手元のマージの確認", () => syncLocal(d));
   await step(d, "Issue の同期", () => syncIssues(d));
   await step(d, "Linear の同期", () => syncLinear(d));
+  await step(d, "schedule のトリガー", () => syncSchedules(d));
+  await step(d, "file_change のトリガー", () => syncFileChanges(d));
   await step(d, "毎日の確認", () => dailyAudit(d));
+  await step(d, "承認待ちのまとめ", () => dailyDigest(d));
 
   const expired = await expireLeases(db, ACTOR);
   if (expired.length) log(`リース切れで担当を外した: ${expired.join(", ")}`);
