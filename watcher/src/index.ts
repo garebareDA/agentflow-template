@@ -31,6 +31,8 @@ import { syncFileChanges, syncSchedules } from "./triggers.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
 import { makeCi } from "./local-ci.js";
+import { makeEmbedder } from "../../taskdb/src/embedding.js";
+import { embedPendingMemories } from "../../taskdb/src/memory.js";
 import { DockerRunner, DryRunner, type Runner } from "./runner.js";
 
 /** 新しい claim を止める理由。なければ null。 */
@@ -119,6 +121,13 @@ export async function tick(d: Deps): Promise<void> {
   await step(d, "file_change のトリガー", () => syncFileChanges(d));
   await step(d, "毎日の確認", () => dailyAudit(d));
   await step(d, "承認待ちのまとめ", () => dailyDigest(d));
+  if (d.embedder) {
+    const e = d.embedder;
+    await step(d, "メモリの埋め込み", async () => {
+      const n = await embedPendingMemories(db, e);
+      if (n) log(`メモリ ${n} 件に埋め込みを付けた（${e.model}）`);
+    });
+  }
 
   const expired = await expireLeases(db, ACTOR);
   if (expired.length) log(`リース切れで担当を外した: ${expired.join(", ")}`);
@@ -192,6 +201,7 @@ async function main(): Promise<void> {
   const d: Deps = {
     db: pool("agent"), cfg, root, log: console.log, browserQa,
     runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null, linear, ci: makeCi(cfg),
+    embedder: makeEmbedder(cfg),
   };
   const once = process.argv.includes("--once");
   let stop = false;

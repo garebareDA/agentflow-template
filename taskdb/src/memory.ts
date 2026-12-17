@@ -53,28 +53,77 @@ export async function approveMemory(db: Q, id: string, approver: string): Promis
   await db.query("select af_approve_memory($1, $2)", [id, approver]);
 }
 
-/** 範囲と全文検索で active のメモリを選ぶ。読んだものは memory_reads に残す。 */
+const COLS = "id, scope, kind, body, status, source_kind, created_by";
+
+/** pgvector に渡す形（'[0.1,0.2]'）。 */
+export function vectorLiteral(v: number[]): string {
+  return `[${v.map((x) => (Number.isFinite(x) ? x : 0)).join(",")}]`;
+}
+
+/**
+ * 範囲に合う active のメモリを選ぶ。読んだものは memory_reads に残す。
+ * embedding を渡すと（memory.search: semantic）、同じモデルで埋め込んだメモリから意味の近い順に選び、
+ * 足りない分を全文検索（query がなければ新しい順）で補う。
+ */
 export async function searchMemories(
-  db: Q, opts: { query?: string; scopes: string[]; limit: number; taskId?: string; agent?: string },
+  db: Q, opts: { query?: string; scopes: string[]; limit: number; taskId?: string; agent?: string;
+                 embedding?: { vector: number[]; model: string } },
 ): Promise<Memory[]> {
-  const r = await db.query<Memory>(
-    `select id, scope, kind, body, status, source_kind, created_by from memories
-      where status = 'active' and scope = any($1)
-        and (expires_at is null or expires_at > now())
-        and ($2::text is null or search @@ plainto_tsquery('simple', $2))
-      order by case when $2::text is null then 0
-                    else ts_rank(search, plainto_tsquery('simple', $2)) end desc,
-               created_at desc
-      limit $3`,
-    [opts.scopes, opts.query ?? null, opts.limit],
-  );
+  const live = `status = 'active' and scope = any($1) and (expires_at is null or expires_at > now())`;
+  let rows: Memory[] = [];
+  if (opts.embedding && opts.embedding.vector.length) {
+    const r = await db.query<Memory>(
+      `select ${COLS} from memories
+        where ${live} and embedding is not null and embedding_model = $2
+        order by embedding <=> $3::vector, created_at desc
+        limit $4`,
+      [opts.scopes, opts.embedding.model, vectorLiteral(opts.embedding.vector), opts.limit],
+    );
+    rows = r.rows;
+  }
+  if (rows.length < opts.limit) {
+    const seen = rows.map((m) => m.id);
+    const r = await db.query<Memory>(
+      `select ${COLS} from memories
+        where ${live} and not (id = any($4))
+          and ($2::text is null or search @@ plainto_tsquery('simple', $2))
+        order by case when $2::text is null then 0
+                      else ts_rank(search, plainto_tsquery('simple', $2)) end desc,
+                 created_at desc
+        limit $3`,
+      [opts.scopes, opts.query ?? null, opts.limit - rows.length, seen],
+    );
+    rows = [...rows, ...r.rows];
+  }
   if (opts.taskId) {
-    for (const m of r.rows) {
+    for (const m of rows) {
       await db.query("insert into memory_reads (task_id, memory_id, agent) values ($1, $2, $3)",
         [opts.taskId, m.id, opts.agent ?? null]);
     }
   }
-  return r.rows;
+  return rows;
+}
+
+/**
+ * まだ埋め込みのないメモリ（と、前のモデルで埋め込んだメモリ）に埋め込みを付ける。watcher が少しずつ回す。
+ * 付けた数を返す。
+ */
+export async function embedPendingMemories(
+  db: Q, embedder: { model: string; embed(texts: string[]): Promise<number[][]> }, batch = 32,
+): Promise<number> {
+  const r = await db.query<{ id: string; body: string }>(
+    `select id, body from memories
+      where status in ('proposed', 'active') and embedding_model is distinct from $1
+      order by created_at desc limit $2`,
+    [embedder.model, batch],
+  );
+  if (!r.rows.length) return 0;
+  const vectors = await embedder.embed(r.rows.map((m) => m.body.slice(0, 8000)));
+  for (const [i, m] of r.rows.entries()) {
+    await db.query("update memories set embedding = $1::vector, embedding_model = $2 where id = $3",
+      [vectorLiteral(vectors[i]!), embedder.model, m.id]);
+  }
+  return r.rows.length;
 }
 
 /** タスクに関係する範囲。全体、リポジトリ、スタック、タスク自身。 */

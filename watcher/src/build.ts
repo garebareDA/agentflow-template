@@ -6,6 +6,7 @@ import type pg from "pg";
 import { dockerSettings, draftUntilApproved, isLocalRepo, type AgentflowConfig, type RepoConfig } from "../../taskdb/src/config.js";
 import { branchName } from "../../taskdb/src/ids.js";
 import { fitToBudget, scopesForTask, searchMemories } from "../../taskdb/src/memory.js";
+import { queryEmbedding, type Embedder } from "../../taskdb/src/embedding.js";
 import {
   criteriaFor, finishRun, heartbeat, openReviewItems, setFields, startRun, transition, type Task,
 } from "../../taskdb/src/tasks.js";
@@ -35,6 +36,7 @@ export interface Deps {
   log: (s: string) => void;
   push?: typeof pushBranch;   // 試験で差し替える
   ci?: CiRunner | null;       // 手元だけのときの CI（docker のランナーで、ci を書いたリポジトリがあるときだけ）
+  embedder?: Embedder | null; // memory.search: semantic のときだけ（メモリを意味で探す）
 }
 
 /** 人のリポジトリ（repositories/<名前>）。 */
@@ -139,11 +141,16 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     version = await setFields(db, task.id, version, { worktree: wt.path, branch, base_sha: baseSha });
   }
 
-  const memories = cfg.memory.enabled
-    ? fitToBudget(await searchMemories(db, { scopes: scopesForTask(task, repo.stack), limit: 50, taskId: task.id, agent: "builder" }),
-        cfg.memory.max_tokens_per_task)
-    : [];
   const criteria = await criteriaFor(db, task.id);
+  // semantic のときは、タスクの題と受け入れ条件に意味の近いメモリから選ぶ（作れなければ新しい順）
+  const embedding = cfg.memory.enabled
+    ? await queryEmbedding(d.embedder ?? null, [task.title, ...criteria.map((c) => c.body)].join("\n"), d.log)
+    : undefined;
+  const memories = cfg.memory.enabled
+    ? fitToBudget(await searchMemories(db, {
+        scopes: scopesForTask(task, repo.stack), limit: 50, taskId: task.id, agent: "builder", embedding,
+      }), cfg.memory.max_tokens_per_task)
+    : [];
   const reviewItems = isFix ? await openReviewItems(db, task.id) : [];
   const material = await issueMaterial(d, task, repo);
   const prompt = buildPrompt({ role: "builder", task, criteria, memories, branch, reviewItems, material });

@@ -260,6 +260,27 @@ npm run af-admin -- queue                              # 承認待ち（agent_ta
 npm run af-admin -- approve --request 12 --by <自分>
 ```
 
+### メモリを意味で探す
+既定では、メモリは全文検索で探します。`memory.search: semantic` にすると、言葉が違っても意味の近いメモリから探します。
+
+```yaml
+memory:
+  search: semantic
+  embedding:
+    provider: ollama               # ollama か openai（OpenAI 互換の API）
+    url: http://127.0.0.1:11434
+    model: nomic-embed-text
+    # api_key_env: OPENAI_API_KEY  # openai のときだけ。キーは .env に書き、ここには変数の名前だけ
+```
+
+- 埋め込みを作るのは PC の上の watcher と CLI、MCP サーバーです。コンテナのエージェントは作りません
+- watcher は回るたびに、埋め込みのないメモリに 32 件ずつ埋め込みを付けます。モデルを変えると付け直し、違うモデルの埋め込みとは比べません
+- 実装する役には、タスクの題と受け入れ条件に近いメモリを渡します。`mem search` と `mem_search` は、渡した言葉に近いメモリを返します
+- 埋め込みを作れないとき（API が止まっている、まだ付いていない）は、全文検索で補います。止まりません
+- Ollama は人が PC に入れ、モデルを取ってきます（`ollama pull nomic-embed-text`）。文は PC の外に出ません
+- `openai` では、メモリの本文と探す言葉がその API に送られます。送ってよい内容かどうかを決めてから選んでください。費用もその API にかかります
+- DB には pgvector が要ります（`docker compose` の DB と、Nix の Postgres には入っています）
+
 ## 受け入れ条件のないタスクを、プランナーに分けてもらう
 `agentflow.yml` の `planner.enabled` を true にすると、受け入れ条件のないタスク（`- [ ] 条件` のない Issue や Linear のチケット、条件を書かずに `agentflow task create` したもの）を needs_human にせず、プランナーに回します。
 
@@ -330,4 +351,3 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 
 ## まだ作っていないもの
 - cloud のランナー
-- メモリのベクトル検索（今は全文検索）

@@ -8,7 +8,7 @@ psql -q -d postgres -c "drop database if exists $DB" -c "create database $DB"
 for f in taskdb/migrations/*.sql; do
   if [ "${NO_PGVECTOR:-}" = "1" ]; then
     # pgvector のない Postgres で試すときだけ、vector の行を外す
-    sed -e '/create extension if not exists vector/d' -e 's/  embedding   vector(1536),/  embedding   real[],/' "$f" | psql -q -v ON_ERROR_STOP=1 -d "$DB"
+    sed -e '/create extension if not exists vector/d' -e 's/  embedding   vector(1536),/  embedding   real[],/' -e 's/alter column embedding type vector;/alter column embedding type real[];/' "$f" | psql -q -v ON_ERROR_STOP=1 -d "$DB"
   else
     psql -q -v ON_ERROR_STOP=1 -d "$DB" -f "$f"
   fi
