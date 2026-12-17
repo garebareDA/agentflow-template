@@ -35,6 +35,8 @@ export interface Task {
   depth: number;
   has_external_input: boolean;
   built_by: string | null;
+  branch: string | null;
+  base_sha: string | null;
   version: number;
 }
 
@@ -57,6 +59,26 @@ export interface NewTask {
 }
 
 type Q = pg.Pool | pg.PoolClient;
+
+/** watcher が書き換える列。状態は transition で変える。 */
+export type TaskField = "pr_number" | "built_by" | "worktree" | "cloud_session" | "branch" | "base_sha" | "improve_round";
+const TASK_FIELDS = new Set<string>(["pr_number", "built_by", "worktree", "cloud_session", "branch", "base_sha", "improve_round"]);
+
+/** 状態を変えずに列を書く。version が合うときだけ。新しい version を返す。 */
+export async function setFields(db: Q, taskId: string, version: number, fields: Partial<Pick<Task, TaskField>>): Promise<number> {
+  const sets: string[] = [];
+  const vals: unknown[] = [taskId, version];
+  for (const [k, v] of Object.entries(fields)) {
+    if (!TASK_FIELDS.has(k)) throw new Error(`書けない列: ${k}`);
+    vals.push(v);
+    sets.push(`${k} = $${vals.length}`);
+  }
+  if (sets.length === 0) return version;
+  const r = await db.query<{ version: number }>(
+    `update tasks set ${sets.join(", ")} where id = $1 and version = $2 returning version`, vals);
+  if (r.rowCount === 0) throw new Error(`タスク ${taskId} の version が合わない（ほかで更新された）`);
+  return r.rows[0]!.version;
+}
 
 /** タスクを proposed で作る。親があれば深さを1つ増やし、上限を超えたら断る（8）。 */
 export async function createTask(db: Q, t: NewTask, actor: string, maxDepth: number): Promise<Task> {
@@ -138,7 +160,7 @@ export async function heartbeat(db: Q, taskId: string, version: number, agent: s
 /** 状態を進める。claim 時の version が合うときだけ書く。 */
 export async function transition(
   db: Q, taskId: string, version: number, to: Status, actor: string, note?: string,
-  extra: Partial<Pick<Task, "pr_number" | "built_by" | "worktree" | "cloud_session">> = {},
+  extra: Partial<Pick<Task, TaskField>> = {},
 ): Promise<Task> {
   const before = await db.query<Task>("select * from tasks where id = $1", [taskId]);
   const cur = before.rows[0];
@@ -146,6 +168,7 @@ export async function transition(
   const sets = ["status = $3"];
   const vals: unknown[] = [taskId, version, to];
   for (const [k, v] of Object.entries(extra)) {
+    if (!TASK_FIELDS.has(k)) throw new Error(`書けない列: ${k}`);
     vals.push(v);
     sets.push(`${k} = $${vals.length}`);
   }
@@ -219,5 +242,36 @@ export async function criteriaFor(db: Q, taskId: string) {
   const r = await db.query<{
     idx: number; kind: string; body: string; origin: string; approval: string; test_path: string | null;
   }>("select idx, kind, body, origin, approval, test_path from acceptance_criteria where task_id = $1 order by idx", [taskId]);
+  return r.rows;
+}
+
+export async function costToday(db: Q): Promise<number> {
+  const r = await db.query<{ n: string | null }>(
+    "select sum(cost_usd) as n from runs where started_at >= date_trunc('day', now())");
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+export async function costForTask(db: Q, taskId: string): Promise<number> {
+  const r = await db.query<{ n: string | null }>("select sum(cost_usd) as n from runs where task_id = $1", [taskId]);
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+export async function startRun(db: Q, taskId: string, role: string, mode: string): Promise<number> {
+  const r = await db.query<{ id: string }>(
+    "insert into runs (task_id, role, exec_mode) values ($1, $2, $3) returning id", [taskId, role, mode]);
+  return Number(r.rows[0]!.id);
+}
+
+export async function finishRun(
+  db: Q, runId: number, outcome: string, costUsd: number | null, summary: string | null, container?: string,
+): Promise<void> {
+  await db.query(
+    "update runs set ended_at = now(), outcome = $2, cost_usd = $3, summary = $4, container = $5 where id = $1",
+    [runId, outcome, costUsd, summary, container ?? null]);
+}
+
+export async function openReviewItems(db: Q, taskId: string) {
+  const r = await db.query<{ id: string; source: string; body: string }>(
+    "select id, source, body from review_items where task_id = $1 and status = 'open' order by round, id", [taskId]);
   return r.rows;
 }

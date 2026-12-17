@@ -130,7 +130,15 @@ execution:
     max_session_minutes: 90   # 超えたら needs_human にして知らせる
   local:
     network: limited          # コンテナもパッケージ取得と GitHub だけに出す（34）
-    runner: dry-run           # dry-run はプロンプトを組み立てて記録するだけ。docker の実行は未実装
+    runner: dry-run           # dry-run はプロンプトを記録するだけ。docker で実際にエージェントを動かす
+    max_run_minutes: 60       # 1回の実行の上限。超えたら止めて、試行を1回使ったことにする
+    worktrees_dir: .worktrees # タスクごとの worktree の置き場所（Git には入れない）
+    docker:
+      image: agentflow-agent:latest          # runner/Dockerfile から人が作る
+      internal_network: agentflow-agents     # 外に出られないネットワーク（docker-compose.yml）
+      proxy_url: http://agentflow-egress:3128  # 出口。Claude の API だけ通す
+      memory: 4g
+      cpus: "2"
 
 watcher:
   poll_seconds: 60            # PC は外から届かないので定期的に問い合わせる

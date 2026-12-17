@@ -1,0 +1,192 @@
+// エージェントを動かす。docker のランナーは、タスクの worktree だけをコンテナに渡し、
+// GitHub と DB の接続情報は渡さない。外への通信は Claude の API だけに絞る（34）。
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { userInfo } from "node:os";
+
+export type Role = "planner" | "builder" | "reviewer" | "qa" | "test-writer";
+
+export interface Job {
+  taskId: string;
+  runId: number;
+  role: Role;
+  prompt: string;
+  worktree: string;        // ホストの絶対パス
+  gitCommonDir: string;    // worktree の元になったリポジトリの .git（ホストの絶対パス）
+  outDir: string;          // エージェントが result.json を書く場所
+  timeoutMinutes: number;
+}
+
+/** エージェントが /out/result.json に書く報告。中身は材料として扱う。 */
+export interface AgentReport {
+  status: "done" | "needs_human" | "failed";
+  summary: string;
+  question?: string;
+  // reviewer と qa の結果（改善ループで使う）
+  verdict?: "approve" | "request_changes";
+  items?: Array<{ body: string; file?: string; line?: number }>;
+  passed?: number[];
+  failed?: Array<{ idx: number; reason: string }>;
+}
+
+export interface RunResult {
+  exitCode: number | null;
+  timedOut: boolean;
+  stopped: boolean;
+  costUsd: number | null;
+  report: AgentReport | null;
+  log: string;
+}
+
+export interface Runner {
+  run(job: Job, isStillOurs: () => Promise<boolean>): Promise<RunResult>;
+}
+
+/** 何も動かさず、プロンプトを記録するだけ。 */
+export class DryRunner implements Runner {
+  constructor(private readonly log: (s: string) => void = console.log) {}
+  async run(job: Job): Promise<RunResult> {
+    this.log(`[dry-run] ${job.taskId} (${job.role}) のプロンプト:\n${job.prompt}\n`);
+    return { exitCode: 0, timedOut: false, stopped: false, costUsd: 0, report: null, log: "dry-run" };
+  }
+}
+
+export interface DockerOptions {
+  image: string;
+  network: "limited" | "none";
+  internalNetwork: string;   // limited のとき、外に出られない docker のネットワーク
+  proxyUrl: string;          // limited のときの出口（許可した宛先だけ通す）
+  agentflowDir: string;      // テンプレートの AGENTS.md と .claude/ を読み取り専用で渡す
+  memory: string;
+  cpus: string;
+  heartbeatMs: number;
+  docker?: string;
+}
+
+const AUTH_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
+
+/** docker run の引数を組み立てる。秘密は -e 名前 だけで渡し、値はコマンドラインに出さない。 */
+export function dockerArgs(job: Job, o: DockerOptions, name: string, env = process.env): string[] {
+  const { uid, gid } = userInfo();
+  const args = [
+    "run", "--rm", "--name", name,
+    "--user", `${uid}:${gid}`,
+    "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+    "--pids-limit", "1024", "--memory", o.memory, "--cpus", o.cpus,
+    "--tmpfs", "/home/agent:rw,exec,size=1g",
+    "-e", "HOME=/home/agent",
+    "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+    "-e", "DISABLE_AUTOUPDATER=1",
+    "-e", `AGENTFLOW_TASK_ID=${job.taskId}`,
+    "-e", `AGENTFLOW_ROLE=${job.role}`,
+    "-e", `GIT_AUTHOR_NAME=agentflow-${job.role}[bot]`,
+    "-e", `GIT_AUTHOR_EMAIL=${job.role}@agentflow.invalid`,
+    "-e", `GIT_COMMITTER_NAME=agentflow-${job.role}[bot]`,
+    "-e", `GIT_COMMITTER_EMAIL=${job.role}@agentflow.invalid`,
+    // worktree の .git はホストの絶対パスを指すので、同じパスで渡す
+    "-v", `${job.worktree}:${job.worktree}:rw`,
+    "-v", `${job.gitCommonDir}:${job.gitCommonDir}:rw`,
+    "-v", `${job.outDir}:/out:rw`,
+    "-v", `${resolve(o.agentflowDir, "AGENTS.md")}:/agentflow/AGENTS.md:ro`,
+    "-v", `${resolve(o.agentflowDir, ".claude")}:/agentflow/.claude:ro`,
+    "-w", job.worktree,
+  ];
+  for (const k of AUTH_ENV) if (env[k]) args.push("-e", k);
+  if (o.network === "none") {
+    args.push("--network", "none");
+  } else {
+    args.push("--network", o.internalNetwork, "-e", `HTTPS_PROXY=${o.proxyUrl}`, "-e", `HTTP_PROXY=${o.proxyUrl}`,
+      "-e", "NO_PROXY=localhost,127.0.0.1");
+  }
+  args.push(o.image);
+  return args;
+}
+
+/** claude -p --output-format json の最後の行から費用を読む。 */
+export function parseClaudeOutput(stdout: string): { costUsd: number | null; isError: boolean } {
+  const lines = stdout.trim().split("\n").reverse();
+  for (const l of lines) {
+    try {
+      const j = JSON.parse(l) as { total_cost_usd?: number; is_error?: boolean; type?: string };
+      if (j.type === "result" || "total_cost_usd" in j) {
+        return { costUsd: typeof j.total_cost_usd === "number" ? j.total_cost_usd : null, isError: !!j.is_error };
+      }
+    } catch {
+      /* JSON でない行は飛ばす */
+    }
+  }
+  return { costUsd: null, isError: false };
+}
+
+/** result.json を読み、形が違えば null。長すぎる文は切る。 */
+export function readReport(outDir: string): AgentReport | null {
+  const p = join(outDir, "result.json");
+  if (!existsSync(p)) return null;
+  try {
+    const r = JSON.parse(readFileSync(p, "utf8")) as AgentReport;
+    if (!["done", "needs_human", "failed"].includes(r.status)) return null;
+    const cut = (s: unknown, n = 4000) => (typeof s === "string" ? s.slice(0, n) : "");
+    return {
+      status: r.status,
+      summary: cut(r.summary),
+      question: r.question ? cut(r.question, 1000) : undefined,
+      verdict: r.verdict === "approve" || r.verdict === "request_changes" ? r.verdict : undefined,
+      items: Array.isArray(r.items)
+        ? r.items.slice(0, 50).map((i) => ({ body: cut(i.body, 2000), file: i.file ? cut(i.file, 300) : undefined,
+            line: typeof i.line === "number" ? i.line : undefined }))
+        : undefined,
+      passed: Array.isArray(r.passed) ? r.passed.filter((n) => Number.isInteger(n)) : undefined,
+      failed: Array.isArray(r.failed)
+        ? r.failed.filter((f) => Number.isInteger(f?.idx)).map((f) => ({ idx: f.idx, reason: cut(f.reason, 1000) }))
+        : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export class DockerRunner implements Runner {
+  constructor(private readonly o: DockerOptions) {}
+
+  async run(job: Job, isStillOurs: () => Promise<boolean>): Promise<RunResult> {
+    rmSync(job.outDir, { recursive: true, force: true });
+    mkdirSync(job.outDir, { recursive: true });
+    writeFileSync(join(job.outDir, "prompt.md"), job.prompt);
+    const name = `agentflow-${job.taskId}-${job.runId}`;
+    const docker = this.o.docker ?? "docker";
+    const child = spawn(docker, dockerArgs(job, this.o, name), { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d: Buffer) => { stdout = (stdout + d.toString()).slice(-200_000); });
+    child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-50_000); });
+
+    let timedOut = false;
+    let stopped = false;
+    const kill = () => spawn(docker, ["kill", name], { stdio: "ignore" });
+    const timer = setTimeout(() => { timedOut = true; kill(); }, job.timeoutMinutes * 60_000);
+    // リースを延ばせなくなったら（ほかに取られた、人が止めた）その場で止める（6）
+    const beat = setInterval(() => {
+      isStillOurs().then((ok) => { if (!ok) { stopped = true; kill(); } }).catch(() => { stopped = true; kill(); });
+    }, this.o.heartbeatMs);
+
+    const exitCode = await new Promise<number | null>((res) => child.on("close", res));
+    clearTimeout(timer);
+    clearInterval(beat);
+    const { costUsd } = parseClaudeOutput(stdout);
+    return {
+      exitCode, timedOut, stopped, costUsd,
+      report: readReport(job.outDir),
+      log: `${stdout.slice(-4000)}\n--- stderr ---\n${stderr.slice(-4000)}`,
+    };
+  }
+}
+
+/** worktree の .git ファイルから、元のリポジトリの .git を読む。 */
+export function gitCommonDir(worktree: string): string {
+  const dotgit = readFileSync(join(worktree, ".git"), "utf8").trim();
+  const m = /^gitdir:\s*(.+)$/.exec(dotgit);
+  if (!m) throw new Error(`${worktree} は worktree ではない`);
+  // <repo>/.git/worktrees/<name> の2つ上が <repo>/.git
+  return dirname(dirname(resolve(worktree, m[1]!)));
+}

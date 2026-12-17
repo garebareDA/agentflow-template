@@ -16,3 +16,8 @@ done
 POSTGRES_DB="$DB" POSTGRES_USER="$PGUSER" AGENT_DB_PASSWORD=agent-test HUMAN_DB_PASSWORD=human-test scripts/db-init.sh
 PGPASSWORD=agent-test psql -q -U af_agent -d "$DB" -f test/db_agent.sql
 PGPASSWORD=human-test psql -q -U af_human -d "$DB" -f test/db_human.sql
+
+# DB を使う node の試験（watcher の流れ）
+npm run build --silent
+TEST_AGENT_DATABASE_URL="postgres://af_agent:agent-test@/$DB?host=${PGHOST:-localhost}&port=${PGPORT:-5432}" \
+  node --test dist/test/*.int.test.js
