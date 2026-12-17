@@ -65,6 +65,15 @@ export interface AgentflowConfig {
     daily_budget_usd: number | null;
   };
   notify: { via: string[] };
+  /** Linear を MCP 経由で読むときの Claude Code の設定（linear_issue トリガーを使うときだけ。書かなければ既定値） */
+  linear?: {
+    claude?: string;            // Claude Code のコマンド（既定 claude）
+    read_server?: string;       // 読み取り専用の Linear MCP の名前（既定 linear-readonly）
+    write_server?: string;      // 書ける Linear MCP の名前（既定 linear）
+    write_tools?: string[];     // 書くときに使わせる道具
+    model?: string;
+    timeout_seconds?: number;
+  };
   triggers: Array<{ type: string; [k: string]: unknown }>;
   trigger_policy: {
     allowed_actors: string[];
@@ -133,7 +142,8 @@ export function validateConfig(raw: unknown): AgentflowConfig {
       const email = (x: unknown) => typeof x === "string" && /^[^@\s]+@[^@\s]+$/.test(x);
       if (typeof t.team !== "string" || !/^[A-Z0-9]+$/i.test(t.team)) problems.push("linear_issue の team は Linear のチームのキー（ENG など）");
       if (!(c.repositories ?? []).some((r) => r.name === t.repo)) problems.push(`linear_issue の repo は repositories にある名前にする: ${String(t.repo)}`);
-      if (!email(t.assignee)) problems.push("linear_issue の assignee に、自分の Linear のメールアドレスを入れる（自分に付いたチケットだけ取り込む）");
+      if (t.assignee !== undefined) problems.push("linear_issue の assignee は書かない（Linear の MCP にログインした自分に付いたチケットだけを取り込む）");
+      if (t.poll_minutes !== undefined && (typeof t.poll_minutes !== "number" || t.poll_minutes < 0)) problems.push("linear_issue の poll_minutes は 0 以上の数");
       const pick = (t.pick ?? {}) as Record<string, unknown>;
       for (const k of ["states", "labels", "creators"]) {
         const v = pick[k];
@@ -146,6 +156,15 @@ export function validateConfig(raw: unknown): AgentflowConfig {
         else if (typeof v !== "string" || !v) problems.push(`linear_issue の write_back.${k} は、チームの状態の名前にする`);
       }
     }
+  }
+  if (c.linear !== undefined) {
+    const l = c.linear as Record<string, unknown>;
+    const name = (x: unknown) => typeof x === "string" && /^[A-Za-z0-9_-]+$/.test(x);
+    for (const k of ["read_server", "write_server"]) if (l[k] !== undefined && !name(l[k])) problems.push(`linear.${k} は MCP を足したときの名前（英数字、_、-）`);
+    if (l.write_tools !== undefined && (!Array.isArray(l.write_tools) || !l.write_tools.every(name))) problems.push("linear.write_tools は道具の名前の一覧");
+    if (l.read_server !== undefined && l.read_server === l.write_server) problems.push("linear.read_server と write_server は別の MCP にする（読む方は読み取り専用）");
+    if (l.timeout_seconds !== undefined && (typeof l.timeout_seconds !== "number" || l.timeout_seconds <= 0)) problems.push("linear.timeout_seconds は正の数");
+    if (l.claude !== undefined && (typeof l.claude !== "string" || !l.claude)) problems.push("linear.claude は Claude Code のコマンド");
   }
   if ((c.trigger_policy?.allowed_actors ?? []).length === 0) {
     problems.push("trigger_policy.allowed_actors に自分の GitHub ID を入れる");

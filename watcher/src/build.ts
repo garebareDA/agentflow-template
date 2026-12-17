@@ -12,7 +12,7 @@ import {
   commitsAhead, commonDirOf, diffStat, ensureMirror, ensureWorktree, headSha, isDirty, parseRemote, pushBranch, pushLocal,
 } from "./git.js";
 import type { GitHub } from "./github.js";
-import type { Linear } from "./linear.js";
+import type { LinearSource } from "./linear.js";
 import { checkChanges, guardProblems } from "./guard.js";
 import { buildPrompt } from "./prompt.js";
 import type { Runner, RunResult } from "./runner.js";
@@ -24,7 +24,7 @@ export interface Deps {
   cfg: AgentflowConfig;
   runner: Runner;
   github: GitHub | null;
-  linear?: Linear | null;     // linear_issue トリガーを使うときだけ（LINEAR_API_KEY）
+  linear?: LinearSource | null;  // linear_issue トリガーを使うときだけ（Linear の MCP を足した Claude Code）
   root: string;               // テンプレートの場所（repositories/ と .worktrees/ の親）
   log: (s: string) => void;
   push?: typeof pushBranch;   // 試験で差し替える

@@ -19,7 +19,7 @@ import { dailyAudit } from "./audit.js";
 import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
-import { Linear } from "./linear.js";
+import { LinearMcp, mcpSettings } from "./linear.js";
 import { linearTriggers, syncLinear } from "./linear-sync.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
@@ -162,8 +162,8 @@ async function main(): Promise<void> {
   if (!tokens && cfg.execution.local.runner === "docker" && cfg.repositories.some((r) => !isLocalRepo(r))) {
     console.error("GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY_PATH（試すときは GITHUB_TOKEN）がないと push できない");
   }
-  const linear = Linear.fromEnv();
-  if (!linear && linearTriggers(cfg).length) console.error("linear_issue トリガーを使うには、.env に LINEAR_API_KEY を書く");
+  // Linear は、PC の Claude Code に足した Linear の MCP で読み書きする（ログインは人が一度だけ。README）
+  const linear = linearTriggers(cfg).length ? new LinearMcp(mcpSettings(cfg)) : null;
   const d: Deps = {
     db: pool("agent"), cfg, root, log: console.log,
     runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null, linear,
