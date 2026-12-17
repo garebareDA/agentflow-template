@@ -17,6 +17,17 @@ export interface Job {
   outDir: string;          // エージェントが result.json を書く場所
   timeoutMinutes: number;
   model?: string;          // reviewer_model など、役ごとに変えるとき
+  files?: Record<string, string>;  // /out に置くほかのファイル（名前 → 中身）。メモリの本文など
+}
+
+/** /out に置くファイルの名前は、1つの名前だけ（パスにしない）。 */
+export function writeJobFiles(dir: string, files: Record<string, string> | undefined): void {
+  for (const [name, body] of Object.entries(files ?? {})) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name) || ["prompt.md", "result.json"].includes(name)) {
+      throw new Error(`/out に置けない名前: ${name}`);
+    }
+    writeFileSync(join(dir, name), body);
+  }
 }
 
 /** エージェントが /out/result.json に書く報告。中身は材料として扱う。 */
@@ -35,6 +46,7 @@ export interface AgentReport {
   memory_rejects?: string[];   // reviewer: このタスクで提案されたメモリのうち、入れないもの
   // test-writer: 書いた受け入れテスト。人が一覧を承認してから固定する
   tests?: Array<{ idx: number; path: string; checks: string; failed_on_main: boolean; output: string }>;
+  memories_read?: string[];    // 一覧から選んで読んだメモリの id
 }
 
 const MEMORY_KINDS = ["decision", "convention", "lesson", "fact"];
@@ -181,6 +193,9 @@ export function readReport(outDir: string): AgentReport | null {
               failed_on_main: t.failed_on_main === true, output: cut(t.output, 2000),
             }))
         : undefined,
+      memories_read: Array.isArray(r.memories_read)
+        ? r.memories_read.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x)).slice(0, 50)
+        : undefined,
       memory_rejects: Array.isArray(r.memory_rejects)
         ? r.memory_rejects.filter((x): x is string => typeof x === "string").slice(0, 20).map((x) => x.slice(0, 100))
         : undefined,
@@ -197,6 +212,7 @@ export class DockerRunner implements Runner {
     rmSync(job.outDir, { recursive: true, force: true });
     mkdirSync(job.outDir, { recursive: true });
     writeFileSync(join(job.outDir, "prompt.md"), job.prompt);
+    writeJobFiles(job.outDir, job.files);
     mkdirSync(join(job.gitCommonDir, "hooks"), { recursive: true });   // 読み取り専用で渡すために要る
     const name = `agentflow-${job.taskId}-${job.runId}`;
     const docker = this.o.docker ?? "docker";

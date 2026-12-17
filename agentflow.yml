@@ -90,13 +90,8 @@ memory:
   global_requires_human: true        # global の範囲は人が承認する
   external_source_auto_activate: false  # Issue 本文など外から来た材料のメモリは自動で有効にしない
   scopes: [global, repo, stack, task]
-  search: fulltext           # semantic にすると、下の embedding で意味の近いメモリから探す（README「メモリを意味で探す」）
-  # embedding:                 # semantic のときだけ。埋め込みのないメモリは全文検索で補う
-  #   provider: ollama         # ollama（PC の中で作る）か openai（OpenAI 互換の API。メモリの文がその API に送られる）
-  #   url: http://127.0.0.1:11434
-  #   model: nomic-embed-text
-  #   api_key_env: OPENAI_API_KEY  # openai のときだけ。キーは .env に書き、ここには変数の名前だけ
-  max_tokens_per_task: 4000  # 1タスクで読み込む量の上限
+  search: fulltext           # mem search と mem_search の探し方。タスクには、一覧からエージェントが選んで読む
+  max_tokens_per_task: 4000  # プロンプトに載せるメモリの一覧の量の上限（本文はすべて /out/memories.md に置く）
   expire_days: null          # 期限を付けるときだけ
 
 gates:                       # 人の承認（任意）

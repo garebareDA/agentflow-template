@@ -85,14 +85,7 @@ export interface AgentflowConfig {
     global_requires_human: boolean;
     external_source_auto_activate: boolean;
     scopes: string[];
-    search: "fulltext" | "semantic";
-    /** search: semantic のときの埋め込み（embedding.ts） */
-    embedding?: {
-      provider: "ollama" | "openai";
-      url: string;
-      model: string;
-      api_key_env?: string;   // openai のとき、キーを入れた環境変数の名前（値は .env に書く）
-    };
+    search: "fulltext";      // mem search と mem_search の探し方。タスクに使うメモリは、エージェントが一覧から選んで読む
     max_tokens_per_task: number;
     expire_days: number | null;
   };
@@ -191,7 +184,6 @@ export function validateConfig(raw: unknown): AgentflowConfig {
       (c.planner.enabled !== undefined && typeof c.planner.enabled !== "boolean"))) {
     problems.push("planner.enabled は true か false");
   }
-  problems.push(...memorySearchProblems(c.memory));
   if (c.merge?.by !== "human") problems.push("merge.by は human しか受け付けない（エージェントはマージしない）");
   if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
   for (const r of c.repositories ?? []) {
@@ -313,6 +305,9 @@ export function validateConfig(raw: unknown): AgentflowConfig {
     problems.push("execution.local.runner は dry-run か docker");
   }
   problems.push(...cloudProblems(c));
+  if (c.memory && c.memory.search !== "fulltext") {
+    problems.push("memory.search は fulltext だけ（意味で選ぶのは、エージェントがメモリの一覧を読んでする）");
+  }
   if (c.execution?.cloud?.auto_fix) problems.push("execution.cloud.auto_fix は使わない（返信があなたの名前で付く）");
   if ((c.approvals?.human_required ?? []).includes("merge")) {
     // マージは承認の種類ではなく、常に人がする
@@ -345,22 +340,6 @@ function cloudProblems(c: AgentflowConfig): string[] {
   if (c.execution?.local?.runner !== "docker") out.push("cloud のランナーを使うときは execution.local.runner も docker にする");
   if (!(cl.max_parallel_sessions >= 1)) out.push("execution.cloud.max_parallel_sessions は 1 以上");
   if (!(cl.max_session_minutes >= 1)) out.push("execution.cloud.max_session_minutes は 1 以上");
-  return out;
-}
-
-function memorySearchProblems(m: AgentflowConfig["memory"] | undefined): string[] {
-  const out: string[] = [];
-  if (!m) return out;
-  if (!["fulltext", "semantic"].includes(m.search)) out.push("memory.search は fulltext か semantic");
-  const e = m.embedding as Record<string, unknown> | undefined | null;
-  if (m.search === "semantic" && !e) out.push("memory.search を semantic にするときは memory.embedding を書く");
-  if (e === undefined || e === null) return out;
-  if (!["ollama", "openai"].includes(e.provider as string)) out.push("memory.embedding.provider は ollama か openai");
-  if (typeof e.url !== "string" || !/^https?:\/\/[^\s]+$/.test(e.url)) out.push("memory.embedding.url は http か https の URL");
-  if (typeof e.model !== "string" || !/^[A-Za-z0-9._:/-]{1,200}$/.test(e.model)) out.push("memory.embedding.model はモデルの名前");
-  if (e.api_key_env !== undefined && (typeof e.api_key_env !== "string" || !/^[A-Z_][A-Z0-9_]*$/.test(e.api_key_env))) {
-    out.push("memory.embedding.api_key_env は環境変数の名前（キーの値は書かない）");
-  }
   return out;
 }
 

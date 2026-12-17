@@ -124,7 +124,7 @@ returning *;
 エージェントが覚えておくこと（決めたこと、コードの約束事、失敗から学んだこと）もタスクと同じ DB に置く。どのタスクで生まれ、どのタスクで使われたかを追える。人が書くルール（AGENTS.md、docs/product.md）は今まで通り Git に置き、DB のメモリはエージェントが学んだことに限る。
 
 - 書く: 作業の終わりにエージェントがメモリを proposed で提案し、書いた役とは別の役が確かめてから active になる。
-- 読む: タスクを claim したとき、範囲（全体、リポジトリ、スタック、依存タスク）と関連度で選び、上限の量までプロンプトに入れる。使ったメモリは memory_reads に残す。
+- 読む: タスクを claim したとき、範囲（全体、リポジトリ、スタック、タスク）に合うメモリの一覧（id と1行目）を上限の量までプロンプトに入れ、本文はすべてファイルで渡す。どれが関係するかはエージェントが一覧を読んで選び、本文を読む（埋め込みのモデルは使わない）。読んだと報告したメモリは memory_reads に残す。
 - 古いもの: 上書きせず、新しいメモリが古いものを置き換えた印（superseded）を付ける。janitor が重複と期限切れを retired にする。
 - 使い方: taskdb を CLI に加えて MCP サーバーとしても出し、エージェントは mem search と mem add で読み書きする。ファイルにメモを書き足す方式は使わない。
 
@@ -140,7 +140,7 @@ create table memories (
   source_kind text check (source_kind in ('agent', 'human', 'external')),
   created_by  text, approved_by text,
   expires_at  timestamptz,
-  embedding   vector(1536)                       -- 意味検索をするときだけ（pgvector）
+  embedding   vector                             -- 使わない（関係するメモリはエージェントが一覧から選ぶ）
 );
 create table memory_reads (task_id text, memory_id text, agent text, at timestamptz default now());
 -- memory.require_approval が true のとき、approved_by = created_by の承認はトリガーで拒否
@@ -248,8 +248,8 @@ memory:
   global_requires_human: true        # global の範囲は人が承認する
   external_source_auto_activate: false  # Issue 本文など外から来た材料のメモリは自動で有効にしない
   scopes: [global, repo, stack, task]
-  search: fulltext           # pgvector を入れれば semantic にできる
-  max_tokens_per_task: 4000  # 1タスクで読み込む量の上限
+  search: fulltext           # 人とプランナーが言葉で探すとき。タスクには、エージェントが一覧から選んで読む
+  max_tokens_per_task: 4000  # プロンプトに載せるメモリの一覧の量の上限
   expire_days: null          # 期限を付けるときだけ
 gates:                       # 人の承認（任意。使い方は未決定）
   release: manual
@@ -412,7 +412,7 @@ execution:
 作業する場所 | PC の repositories/ の下に作る worktree | Anthropic が管理する隔離された VM。GitHub からタスクのブランチをクローンする
 始め方 | watcher が Claude Code を非対話モードで起動する | watcher がタスク用のブランチを作って push し、そのブランチから claude --cloud で始める。セッション ID を DB に残す
 DB の更新 | エージェントが CLI で直接書く | クラウドから PC の Postgres には届かないので、watcher がブランチの push、PR、CI を見て書く
-メモリ | mem search と mem add を直接使う | watcher が claim のときに関係するメモリをプロンプトに入れて渡す。提案は PR 本文の決まった欄に書かせ、watcher が proposed で取り込む。入力に Issue や外の本文が入ったタスクから出たメモリは external として扱う（25）
+メモリ | mem search と mem add を直接使う | watcher が claim のときにメモリの一覧をプロンプトに、本文をファイルに入れて渡し、エージェントが選んで読む。提案は PR 本文の決まった欄に書かせ、watcher が proposed で取り込む。入力に Issue や外の本文が入ったタスクから出たメモリは external として扱う（25）
 PR | watcher が中身を確かめて push し、PR を出す | セッションがブランチに push し、watcher が中身を確かめて PR を出す
 PC を閉じたとき | 止まる。スリープ明けに続きから | セッションは進む。watcher は起動時に GitHub と突き合わせ、止まっていた間の push を確かめてから PR にする（24）
 使用量 | プランの使用量 | プランの使用量とレート上限を共有し、並べた数だけ増える。VM の別料金はない

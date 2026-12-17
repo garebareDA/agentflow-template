@@ -11,7 +11,6 @@ import type pg from "pg";
 import { loadConfig, type AgentflowConfig } from "../src/config.js";
 import { pool } from "../src/db.js";
 import { addMemory, scopesForTask, searchMemories, type Memory } from "../src/memory.js";
-import { makeEmbedder, queryEmbedding, type Embedder } from "../src/embedding.js";
 import { createTask, criteriaFor, listTasks, type Task } from "../src/tasks.js";
 
 type Q = pg.Pool | pg.PoolClient;
@@ -24,7 +23,6 @@ export interface ServerDeps {
   cfg: AgentflowConfig;
   role: string;               // 書いた役として残す名前
   scope: Scope | null;
-  embedder?: Embedder | null; // memory.search: semantic のときだけ
 }
 
 const PROTOCOL = "2025-06-18";
@@ -140,8 +138,7 @@ export const TOOLS: Tool[] = [
       if (d.scope) scopes = scopes.length ? scopes.filter((s) => d.scope!.memoryScopes.includes(s)) : d.scope.memoryScopes;
       if (scopes.length === 0) throw new ToolError("scopes が要る（例: repo:my-web）");
       const limit = typeof args.limit === "number" ? Math.min(50, Math.max(1, Math.floor(args.limit))) : 20;
-      const embedding = query ? await queryEmbedding(d.embedder ?? null, query) : undefined;
-      const found: Memory[] = await searchMemories(d.db, { query, scopes, limit, taskId: d.scope?.task.id, agent: d.role, embedding });
+      const found: Memory[] = await searchMemories(d.db, { query, scopes, limit, taskId: d.scope?.task.id, agent: d.role });
       return found.map((m) => ({ id: m.id, scope: m.scope, kind: m.kind, body: m.body }));
     },
   },
@@ -228,7 +225,7 @@ async function main(): Promise<void> {
   const db = pool("agent");
   const d: ServerDeps = {
     db, cfg, role: process.env.AGENTFLOW_ROLE ?? "mcp",
-    scope: await loadScope(db, cfg, process.env.AGENTFLOW_TASK_ID), embedder: makeEmbedder(cfg),
+    scope: await loadScope(db, cfg, process.env.AGENTFLOW_TASK_ID),
   };
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of rl) {

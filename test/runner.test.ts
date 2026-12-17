@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { checkChanges, guardProblems, matches } from "../watcher/src/guard.js";
 import { commitsAhead, diffStat, ensureWorktree, isDirty, parseRemote } from "../watcher/src/git.js";
 import { appJwt } from "../watcher/src/github.js";
-import { dockerArgs, gitCommonDir, parseClaudeOutput, readReport, type Job } from "../watcher/src/runner.js";
+import { dockerArgs, gitCommonDir, parseClaudeOutput, readReport, writeJobFiles, type Job } from "../watcher/src/runner.js";
 import { judgeRun, workRepo } from "../watcher/src/build.js";
 import { validateConfig } from "../taskdb/src/config.js";
 import { parse } from "yaml";
@@ -210,3 +210,13 @@ function gsh(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t",
     GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).toString().trim();
 }
+
+test("/out に置くファイルは名前だけ。読んだメモリの id は形を確かめる", () => {
+  const dir = mkdtempSync(join(tmpdir(), "af-files-"));
+  writeJobFiles(dir, { "memories.md": "本文" });
+  assert.equal(readFileSync(join(dir, "memories.md"), "utf8"), "本文");
+  assert.throws(() => writeJobFiles(dir, { "../x.md": "x" }), /置けない/);
+  assert.throws(() => writeJobFiles(dir, { "prompt.md": "x" }), /置けない/);
+  writeFileSync(join(dir, "result.json"), JSON.stringify({ status: "done", summary: "s", memories_read: ["m_1", 3, "../x", "m_2"] }));
+  assert.deepEqual(readReport(dir)!.memories_read, ["m_1", "m_2"]);
+});
