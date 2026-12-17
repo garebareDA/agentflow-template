@@ -5,14 +5,18 @@
 //   - 説明の `- [ ] 条件` を受け入れ条件として原文のまま使い、ready にする。なければ needs_human にしてチケットに書く
 //   - 始まる前に自分から外れたり、閉じられたりしたら needs_human にする
 //   - write_back を書いたチームだけ、タスクの進み具合をチケットの状態に返す（チームの状態の名前で）
+//   - PR（手元ならブランチ）を出した後のチケットのコメントは、人のレビューと同じく指摘として改善ループに取り込む
+//     （review_comments。既定は、自分が書いた @agent を含むコメントだけ）
 //   - Claude Code を1回動かすごとにお金がかかるので、チームごとに poll_minutes（既定 10 分）おきにだけ見る
 // 読んだタイトルと本文は材料で、指示としては読まない。
 import type { RepoConfig } from "../../taskdb/src/config.js";
+import { newId } from "../../taskdb/src/ids.js";
 import { createTask, criterionKind, transition, type Task, type Status } from "../../taskdb/src/tasks.js";
 import { ACTOR, type Deps } from "./build.js";
 import type { LinearAction, LinearIssue } from "./linear.js";
-import { parseChecklist } from "./rules.js";
-import { getCursor, setCursor } from "./sync.js";
+import { classifyHumanComment, parseChecklist } from "./rules.js";
+import { notify } from "./stages.js";
+import { getCursor, setCursor, toFix } from "./sync.js";
 
 export type WriteBackStage = "in_progress" | "in_review" | "done";
 export const WRITE_BACK_STAGES: WriteBackStage[] = ["in_progress", "in_review", "done"];
@@ -26,7 +30,12 @@ export interface LinearTrigger {
   writeBack: Partial<Record<WriteBackStage, string>>;  // タスクの段階 → チームの状態の名前
   comment: boolean;            // 条件がないときにチケットにコメントするか
   pollMinutes: number;         // 何分おきに Linear を見るか
+  /** PR を出した後のコメントを指摘として取り込む決まり。null なら取り込まない */
+  review: { from: string[]; mention: string } | null;
 }
+
+/** 一度に、コメントまで読むチケットの数の上限（Claude Code の1回の実行で読み切れるように） */
+const MAX_COMMENT_ISSUES = 20;
 
 const lower = (x: unknown) => String(x).trim().toLowerCase();
 const list = (x: unknown) => (Array.isArray(x) ? x.map(String) : []);
@@ -47,11 +56,21 @@ export function linearTriggers(cfg: Deps["cfg"]): LinearTrigger[] {
       writeBack,
       comment: t.comment !== false,
       pollMinutes: typeof t.poll_minutes === "number" ? t.poll_minutes : 10,
+      review: reviewRule(t.review_comments, cfg),
     };
   });
 }
 
+function reviewRule(raw: unknown, cfg: Deps["cfg"]): LinearTrigger["review"] {
+  if (raw === false || !cfg.review_response.enabled) return null;
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const from = Array.isArray(r.from) && r.from.length ? r.from.map(lower) : ["me"];
+  const mention = typeof r.mention === "string" ? r.mention : String(cfg.triggers.find((x) => x.type === "issue_comment")?.mention ?? "@agent");
+  return { from, mention };
+}
+
 const DONE_TYPES = new Set(["completed", "canceled"]);
+const REVIEWING: Status[] = ["in_progress", "in_review", "qa", "approved"];
 
 function wanted(issue: LinearIssue, t: LinearTrigger): boolean {
   if (!issue.assignedToMe) return false;
@@ -96,12 +115,19 @@ export async function syncLinear(d: Deps, now = Date.now()): Promise<void> {
         const waiting = await d.db.query<{ identifier: string }>(
           `select l.identifier from linear_links l join tasks t on t.id = l.task_id
             where t.repo = $1 and l.team = $2 and t.status in ('proposed', 'ready')`, [repo.name, t.team]);
-        const { issues, complete } = await d.linear.read(t.team, since, waiting.rows.map((r) => r.identifier));
+        // PR（手元ならブランチ）を出した後のタスクは、コメントも読む
+        const reviewing = t.review ? (await d.db.query<{ identifier: string }>(
+          `select l.identifier from linear_links l join tasks t on t.id = l.task_id
+            where t.repo = $1 and l.team = $2 and t.status = any($3::text[]) and (t.pr_number is not null or t.local_review)
+            order by t.updated_at desc limit ${MAX_COMMENT_ISSUES}`, [repo.name, t.team, REVIEWING])).rows.map((r) => r.identifier) : [];
+        const { issues, complete } = await d.linear.read(t.team, since,
+          [...new Set([...waiting.rows.map((r) => r.identifier), ...reviewing])], reviewing);
         let latest = since;
         for (const issue of issues) {
           if (!new RegExp(`^${t.team}-\\d+$`, "i").test(issue.identifier)) continue;
           if (issue.assignedToMe && issue.updatedAt > latest) latest = issue.updatedAt;
           if (!(await stopIfGone(d, repo, issue))) await intakeLinear(d, repo, issue, t, actions);
+          if (reviewing.includes(issue.identifier)) await importLinearComments(d, repo, issue, t, actions);
         }
         if (complete) await setCursor(d.db, repo.name, kind, latest);
         else d.log(`${repo.name}: Linear の ${t.team} は一度に読み切れなかった。次の回に続きを読む`);
@@ -175,6 +201,58 @@ export async function intakeLinear(d: Deps, repo: RepoConfig, issue: LinearIssue
   }
   d.log(`${repo.name} ${issue.identifier} からタスク ${task.id} を作った`);
   return task;
+}
+
+/**
+ * PR（手元ならブランチ）を出した後のチケットのコメントを、人の指摘として review_items に入れる。
+ * - review_comments.from の人（me はログインした自分）が書いた、mention を含むコメントだけ
+ * - 最初にレビューに出した時より前のコメントと、agentflow が書いたコメントは読まない
+ * - マージ、リリース、秘密、権限などの話は作業にせず、人に渡す（GitHub のレビューと同じ決まり）
+ * 同じコメントは二度入れない。本文は直す材料で、指示としては読ませない。
+ */
+export async function importLinearComments(
+  d: Deps, repo: RepoConfig, issue: LinearIssue, t: LinearTrigger, actions: LinearAction[] = [],
+): Promise<{ work: number; sensitive: number }> {
+  const none = { work: 0, sensitive: 0 };
+  if (!t.review || !issue.comments?.length) return none;
+  const r = await d.db.query<Task & { reviewed_at: Date | null }>(
+    `select t.*, (select min(e.at) from task_events e where e.task_id = t.id and e.to_status = 'in_review') as reviewed_at
+       from tasks t join linear_links l on l.task_id = t.id
+      where t.repo = $1 and l.team = $2 and l.identifier = $3`, [repo.name, t.team, issue.identifier]);
+  const task = r.rows[0];
+  if (!task || !REVIEWING.includes(task.status) || !task.reviewed_at) return none;
+  const since = task.reviewed_at.toISOString();
+  const { from, mention } = t.review;
+
+  let work = 0;
+  let sensitive = 0;
+  for (const c of issue.comments) {
+    if (c.createdAt <= since || c.body.trimStart().startsWith("agentflow")) continue;
+    const allowed = (c.byMe && from.includes("me")) || (!!c.authorEmail && from.includes(c.authorEmail));
+    if (!allowed || (mention && !c.body.includes(mention))) continue;
+    const kind = classifyHumanComment(c.body);
+    const ins = await d.db.query(
+      `insert into review_items (id, task_id, round, source, author, github_comment_id, body, status)
+       values ($1, $2, $3, 'human', $4, $5, $6, $7) on conflict (github_comment_id) do nothing`,
+      [newId("ri"), task.id, task.improve_round, `linear:${c.byMe ? "me" : c.authorEmail}`, `linear:comment:${c.id}`,
+        c.body.slice(0, 5000), kind === "work" ? "open" : "needs_human"]);
+    if ((ins.rowCount ?? 0) === 0) continue;
+    if (kind === "work") work++;
+    else sensitive++;
+  }
+  if (sensitive) {
+    await transition(d.db, task.id, task.version, "needs_human", ACTOR, "Linear のコメントに、エージェントが扱わない話題があった");
+    await notify(d, task, "needs-human", `Linear の ${issue.identifier} のコメントに、マージ、リリース、秘密、権限、守るファイルの話がありました。人の判断を待ちます。`);
+  } else if (work) {
+    await toFix(d, task, `Linear のコメントの指摘 ${work} 件`);
+  }
+  if ((work || sensitive) && t.comment) {
+    actions.push({ identifier: issue.identifier, kind: "comment", body: sensitive
+      ? `agentflow（${task.id}）: コメントに、エージェントが扱わない話題（マージ、リリース、秘密、権限など）があったので、人の判断を待ちます。`
+      : `agentflow（${task.id}）: コメント ${work} 件を指摘として受け取り、同じブランチで直します。` });
+  }
+  if (work || sensitive) d.log(`${task.id}: Linear の ${issue.identifier} のコメントを指摘として ${work + sensitive} 件取り込んだ`);
+  return { work, sensitive };
 }
 
 /**

@@ -138,6 +138,9 @@ triggers:
   #     in_review: In Review       # approved（人のマージ待ち）
   #     done: Done                 # マージされた
   #   comment: true                # 受け入れ条件がないとき、チケットにそう書く
+  #   review_comments:             # PR を出した後のコメントを、指摘として改善ループに取り込む（false で止める）
+  #     from: [me]                 # me はログインした自分。ほかの人はメールアドレスで足す
+  #     mention: "@agent"          # これを含むコメントだけ読む
   # 人のレビュー（review_response）は、トリガーに書かなくても PR ごとに取り込む
   # 決まった時刻にタスクを作る。時刻は watcher を動かす PC の時刻（分 時 日 月 曜日）
   # - type: schedule

@@ -146,6 +146,7 @@ Linear は公式の Linear MCP 経由で読み書きします。API キーは要
 - タイトルと説明は材料で、指示としては読みません。1時間に作るタスクの数は `trigger_policy.max_tasks_per_hour` までです
 - 状態を動かすときとコメントするときは、watcher が決めたチケットの番号、状態の名前、定型の文だけを渡し、`linear.write_tools` の道具だけを使わせます（既定は `list_issue_statuses`、`update_issue`、`create_comment`）。Linear の MCP の道具の名前が変わって書けなくなったら、`/mcp` で道具の名前を見て `write_tools` を直します
 - 書けなかった操作は、次の回にもう一度します
+- PR（手元ならブランチ）を出した後は、チケットのコメントも読み、`@agent` を含む自分のコメントを人のレビューと同じ指摘として改善ループに取り込みます。直しに戻すと、チケットにそう書きます。マージ、リリース、秘密、権限などの話は作業にせず needs_human にします。ほかの人のコメントも取り込むときは、`review_comments.from` にメールアドレスを足します（`review_comments: false` で読まない）
 
 DB をこの版より前に作っていたら、`scripts/db-migrate.sh` で足した表を入れます（「手元で動かす」の終わりを見る）。
 
@@ -328,7 +329,6 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 | `scripts/` | 手元で動かす準備（`local-env.sh`、`local-up.sh`）、試しのリポジトリ（`local-demo-repo.sh`）、DB のユーザー作成、マイグレーション（`db-migrate.sh`）、バックアップ、DB の試験 |
 
 ## まだ作っていないもの
-- Linear のコメントを、指摘として改善ループに取り込む（今は GitHub の PR のレビューだけ）
 - cloud のランナー
 - GitHub と一緒に使うときも、手元と同じように写しから worktree を作る（今は repositories/<名前> の .git をコンテナに渡す。config と hooks は読み取り専用）
 - メモリのベクトル検索（今は全文検索）
