@@ -14,13 +14,14 @@ import type pg from "pg";
 import { dockerSettings, execModeFor, isLocalRepo, loadConfig, type AgentflowConfig } from "../../taskdb/src/config.js";
 import { pool } from "../../taskdb/src/db.js";
 import {
-  busyAgents, claimFix, claimNext, claimStage, costForTask, costToday, enforceLimits, expireLeases,
+  busyAgents, claimFix, claimNext, claimPlan, claimStage, costForTask, costToday, enforceLimits, expireLeases,
   expireStageLeases, runsToday, transition, type Task,
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
 import { dailyDigest } from "./digest.js";
 import { ACTOR, repoDir, runBuilder, workRepo, type Deps } from "./build.js";
 import { BrowserQa, browserQaSettings, browserTarget } from "./browser-qa.js";
+import { runPlanner } from "./plan.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { LinearMcp, mcpSettings } from "./linear.js";
@@ -91,7 +92,13 @@ export async function claimWork(
     if (qa) return { task: qa, run: runQa };
   }
   const next = await claimNext(d.db, "builder", lease);
-  return next ? { task: next, run: dispatch } : null;
+  if (next) return { task: next, run: dispatch };
+  // ほかの仕事がないときだけ、条件のないタスクをプランナーに分けてもらう
+  if (d.cfg.planner?.enabled) {
+    const plan = await claimPlan(d.db, lease, exclude);
+    if (plan) return { task: plan, run: runPlanner };
+  }
+  return null;
 }
 
 export async function tick(d: Deps): Promise<void> {

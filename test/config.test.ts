@@ -52,6 +52,14 @@ test("remote のないリポジトリは手元だけで回す。GitHub 以外の
   assert.throws(() => validateConfig(c), /remote は GitHub/);
 });
 
+test("planner.enabled は真偽値", () => {
+  const raw = parse(readFileSync("agentflow.yml", "utf8")) as Record<string, any>;
+  raw.planner = { enabled: "yes" };
+  assert.throws(() => validateConfig(raw), /planner\.enabled/);
+  raw.planner = { enabled: true };
+  assert.equal(validateConfig(raw).planner?.enabled, true);
+});
+
 test("notify.digest を確かめる", () => {
   const off = base();
   off.notify.digest = false;
