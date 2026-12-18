@@ -16,3 +16,14 @@ dist/
 .direnv/
 result
 result-*
+
+# Mac
+.DS_Store
+
+# Claude Code の自分用の設定（共有用の .claude/settings.json は入れる）
+.claude/settings.local.json
+CLAUDE.local.md
+
+# エディタ
+.vscode/
+.idea/
