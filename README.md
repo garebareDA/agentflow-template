@@ -112,6 +112,34 @@ watcher は PC の上で動かします（`npm run watch`）。1つのタスク�
 - 実行中はリースを延ばし続け、延ばせなくなったら（ほかに取られた、人が止めた）コンテナを止める。時間切れも止める
 - 1回ごとの費用を記録し、`limits` の金額の上限を超えたら claim を止める
 
+## 複数のリポジトリを扱う
+`agentflow.yml` の `repositories` に、扱うリポジトリを並べます。GitHub のもの（`remote` あり）と手元だけのもの（`remote` なし）、Web とゲームを混ぜて書けます。タスクは `--repo <名前>` でどれか1つに付き、watcher はリポジトリごとに worktree（`.worktrees/<名前>/`）と写し（`.worktrees/_mirror/<名前>`）を分けて、`claim.max_parallel_tasks` の数まで並べて動かします。
+```yaml
+repositories:
+  - name: my-web
+    remote: git@github.com:<あなた>/my-web.git
+    stack: web
+  - name: my-game
+    remote: git@github.com:<あなた>/my-game.git
+    stack: game-unity
+    default_branch: develop     # main でないときだけ
+  - name: hello                 # 手元だけ
+    stack: web
+execution:
+  repos: { my-game: cloud }     # リポジトリごとに作業場所を変えるとき（名前は repositories と合わせる）
+```
+足したらコミットし、`repositories/` を一覧にそろえます。GitHub のものは、なければ clone し、あれば fetch します（PC の git の認証を使う。DB は使わない）。
+```bash
+npm run af -- repos sync               # 全部
+npm run af -- repos sync --name my-web # 1つだけ
+npm run af -- repos list               # 見るだけ（clone も fetch もしない）
+```
+- 手元だけのリポジトリは clone できないので、`repositories/<名前>` に自分で置きます（試しなら `scripts/local-demo-repo.sh <名前>`）
+- `repositories/` の origin が `remote` と違うリポジトリは触らずに `!!` で知らせます。一覧にないフォルダは消さず、watcher が見ないことだけ知らせます
+- watcher は起きたときに同じ確かめをして、足りないものを書き出します。`repositories/` にないリポジトリのタスクは、そのタスクだけ needs_human にし、ほかのリポジトリのタスクは続けます。置いた後に `npm run af -- task move --id <id> --version <n> --to ready --as <名前>` で戻します
+- 名前は重ねられません。Mac は大文字と小文字を区別しないので、`web` と `Web` も重なりとみます。`execution.repos`、トリガーの `repo` と `repos`、`notify.digest.repo` は、`repositories` にある名前だけを書けます
+- `repositories/` の中身は Git に入れません（`.gitignore` 済み）
+
 ## サーバーで動かす（cloud のランナー）
 PC では重い、または PC を止めたいときは、実装する役（直しも）を、人が用意したサーバーの Docker で動かせます。サーバーを借りる、払う、ssh の鍵を作るのは人です。watcher と DB、レビュー、QA、push と PR は今までどおり PC で動きます。
 
@@ -322,6 +350,7 @@ npm run af-admin -- approve --request 12 --by <自分>
 エージェント用（`agentflow`）:
 - `task create | list | claim | heartbeat | move`（`npm run af -- ...` で `.env` を読んで動く）
 - `mem search | add | approve`（承認は proposed のメモリを、書いた役とは別の役が）
+- `repos sync | list`: `repositories/` を `agentflow.yml` の一覧にそろえる（人が PC で動かす。DB は使わない。上の「複数のリポジトリを扱う」）
 
 MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | task_create | mem_search | mem_add`。作るものはすべて proposed。詳しくは `taskdb/mcp/README.md`
 

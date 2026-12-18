@@ -119,3 +119,37 @@ test("手元だけのときの CI は remote のないリポジトリに、コ�
   long.repositories = [{ name: "hello", stack: "web", ci: { commands: ["npm test"], timeout_minutes: 999 } }];
   assert.throws(() => validateConfig(long), /timeout_minutes/);
 });
+
+test("複数のリポジトリ: 名前は重ねない（大文字と小文字だけの違いも）", () => {
+  const c = base();
+  c.repositories = [{ name: "web", stack: "web" }, { name: "game", stack: "game-unity" }];
+  assert.doesNotThrow(() => validateConfig(c));
+  c.repositories = [{ name: "web", stack: "web" }, { name: "Web", remote: "git@github.com:me/web.git", stack: "web" }];
+  assert.throws(() => validateConfig(c), /name が重なっている: web と Web/);
+});
+
+test("複数のリポジトリ: execution.repos と github_issue の repos は一覧にある名前だけ", () => {
+  const c = base();
+  c.repositories = [
+    { name: "web", remote: "git@github.com:me/web.git", stack: "web" },
+    { name: "hello", stack: "web" },
+  ];
+  c.execution.repos = { web: "cloud", hello: "local" };
+  c.triggers = [{ type: "github_issue", repos: ["web"] }];
+  assert.doesNotThrow(() => validateConfig(c));
+  c.execution.repos = { wbe: "cloud" };
+  assert.throws(() => validateConfig(c), /execution\.repos の wbe が repositories にない/);
+  c.execution.repos = {};
+  c.triggers = [{ type: "github_issue", repos: ["game"] }];
+  assert.throws(() => validateConfig(c), /github_issue の repos は repositories にある名前にする: game/);
+  c.triggers = [{ type: "github_issue", repos: ["hello"] }];
+  assert.throws(() => validateConfig(c), /手元だけのリポジトリは書けない/);
+});
+
+test("default_branch はブランチの名前", () => {
+  const c = base();
+  c.repositories = [{ name: "web", stack: "web", default_branch: "develop" }];
+  assert.doesNotThrow(() => validateConfig(c));
+  c.repositories = [{ name: "web", stack: "web", default_branch: "--upload-pack=x" }];
+  assert.throws(() => validateConfig(c), /default_branch/);
+});
