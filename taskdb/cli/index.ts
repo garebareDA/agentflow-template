@@ -6,6 +6,7 @@ import { pool } from "../src/db.js";
 import { addMemory, approveMemory, searchMemories } from "../src/memory.js";
 import { claimNext, createTask, criterionKind, heartbeat, listTasks, transition, type Status } from "../src/tasks.js";
 import { args, need, print } from "../src/args.js";
+import { formatStatuses, isProblem, strayRepos, syncRepos } from "../src/repos.js";
 
 const HELP = `agentflow <command>
 
@@ -19,6 +20,9 @@ const HELP = `agentflow <command>
   mem search [--query <語>] --scope <範囲>... [--limit n] [--task <id>]
   mem add --scope <範囲> --kind decision|convention|lesson|fact --body <文> --as <役名> [--task <id>]
   mem approve --id <メモリ> --as <役名>          書いた役とは別の役が承認する（global と external は人）
+  repos sync [--name <名前>]...                  agentflow.yml の repositories を repositories/ にそろえる
+                                                 GitHub のものはなければ clone、あれば fetch する（人が PC で動かす。DB は使わない）
+  repos list                                     repositories/ の様子を見るだけ（clone も fetch もしない）
 `;
 
 async function main(): Promise<void> {
@@ -26,6 +30,14 @@ async function main(): Promise<void> {
   const [group, cmd] = a._;
   if (!group || a.flags.help) return void process.stdout.write(HELP);
   const cfg = loadConfig();
+  if (group === "repos" && (cmd === "sync" || cmd === "list")) {
+    // DB を使わないので、接続情報がなくても動く
+    const root = process.env.AGENTFLOW_ROOT ?? ".";
+    const list = await syncRepos(root, cfg, { network: cmd === "sync", only: a.list("name") });
+    process.stdout.write(`${formatStatuses(list, strayRepos(root, cfg))}\n`);
+    if (list.some(isProblem)) process.exitCode = 1;
+    return;
+  }
   const db = pool("agent");
   try {
     if (group === "task" && cmd === "create") {

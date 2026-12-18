@@ -32,11 +32,16 @@ description: 人がこのテンプレートを自分の PC で動かす準備を
    - `npm run watch -- --once` で1周、または `npm run watch` で回し続ける。進み具合は `npm run af-admin -- queue`
    - approved になったら、watcher のログに出る `git -C repositories/hello diff ...` で人に見てもらう。マージは人がする
 
-6. **Linear を使うなら（任意）**
+6. **自分のリポジトリを足すなら（いくつでも）**
+   - 扱うリポジトリの名前、GitHub の URL（手元だけなら不要）、stack（web か game-unity）を聞き、README の「複数のリポジトリを扱う」の形で `agentflow.yml` の `repositories` に書く行を示す。人がコミットする
+   - `npm run af -- repos sync` で GitHub のものを `repositories/` に clone してもらう（PC の git の認証を使う。ssh の鍵のパスフレーズは人が打つ）。手元だけのものは人が `repositories/<名前>` に置く
+   - 確かめる: `npm run af -- repos list` がすべて `ok` で、`!!` がない
+
+7. **Linear を使うなら（任意）**
    - API キーは使わない。人に一度だけ、README の「Linear のチケットを取り込む」の `claude mcp add` の2行を打ってもらい、`claude` の `/mcp` でブラウザからログインしてもらう（ログインは人がする）
    - 確かめる: `claude mcp list` に `linear-readonly`（と書くなら `linear`）が出て、つながっていること
    - チームの運用を聞く: チームのキー、取ってよい状態の名前、ラベル、進み具合を返す状態の名前。README の「Linear のチケットを取り込む」の形で `agentflow.yml` に書く行を示し、人がコミットする
-7. **Web アプリの QA を Chrome でするなら（任意）**
+8. **Web アプリの QA を Chrome でするなら（任意）**
    - 拡張機能の導入、Claude へのログイン、Chrome のプロフィールづくりは人がする。README の「Web アプリの QA を Chrome で確かめる」の 1 から 3 を見せる。ふだんのプロフィールでは使わず、サイトへのアクセスは `http://localhost/*` だけにしてもらう
    - 確かめる: 人に `claude --chrome` を開いて `/chrome` でつながっているかを見てもらう
    - リポジトリの `qa` に書く行（mode、start、port）を示し、人がコミットする
@@ -45,6 +50,8 @@ description: 人がこのテンプレートを自分の PC で動かす準備を
 - `docker` が権限で失敗する: Docker の本体が起きていないか、ユーザーが docker グループにいない
 - image が作れない: `CLAUDE_CODE_VERSION` が空か、存在しない版
 - タスクが進まない: watcher を起こした後に `agentflow.yml` を直した（起こし直す）、`--repo` の名前が `repositories` にない、または `execution.local.runner` が dry-run のまま（プロンプトを記録するだけ）
+- 「repositories/<名前> がない」で needs_human になる: `npm run af -- repos sync`（手元だけなら人が置く）の後、`task move ... --to ready` で戻す
+- `repos sync` で `origin が ... と違う`: `repositories/<名前>` に別のリポジトリがある。`agentflow.yml` の `remote` か、そのフォルダを人が直す
 - Linear のチケットが取り込まれない: 最初の1回は時刻を覚えるだけ。`poll_minutes` おきにしか見ない。チケットが自分に付いているか、`pick.states` の名前がチームの状態と同じかを見る。`Linear を読めない` と出たら、`claude` の `/mcp` でログインし直してもらう
 - Chrome の QA で needs_human になる: Chrome が開いていない、拡張機能がつながっていない（`/chrome`）、`qa.start` でサーバーが起きない（`ready_seconds` を過ぎた）、ポートがほかで使われている
 - schedule や file_change でタスクができない: 最初の1回は覚えるだけ。cron は PC の時刻で見る。前のタスクが終わっていないと作らない（`skip_if_open`）。file_change は main に入った変更だけを見る

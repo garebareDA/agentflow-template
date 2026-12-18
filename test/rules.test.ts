@@ -90,6 +90,10 @@ test("ボットとマージの確認", () => {
 
 test("github_issue トリガーの設定", () => {
   const raw = parse(readFileSync("agentflow.yml", "utf8")) as Record<string, any>;
+  raw.repositories = [
+    { name: "web", remote: "git@github.com:me/web.git", stack: "web" },
+    { name: "game", remote: "git@github.com:me/game.git", stack: "game-unity" },
+  ];
   assert.equal(issueTrigger(validateConfig(raw), "web"), null);
   raw.triggers = [{ type: "github_issue", repos: ["web"], labels: ["agent"] }];
   const cfg = validateConfig(raw);

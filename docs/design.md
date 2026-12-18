@@ -162,7 +162,7 @@ create table memory_reads (task_id text, memory_id text, agent text, at timestam
 │   └── settings.json         # 許可するツールと禁止するツール
 ├── taskdb/
 │   ├── migrations/           # 上のスキーマ
-│   ├── cli/                  # task claim [--me] / heartbeat / done、mem search / add、repos sync（agent ロール）
+│   ├── cli/                  # task claim [--me] / heartbeat / done、mem search / add（agent ロール）、repos sync / list（DB を使わない）
 │   ├── admin-cli/            # approve と承認待ちの一覧。人の接続情報でだけ動く（27、30）
 │   └── mcp/                  # 同じ操作をエージェント向けの MCP サーバーとして出す
 ├── stacks/
@@ -173,7 +173,7 @@ create table memory_reads (task_id text, memory_id text, agent text, at timestam
 └── scripts/
 ```
 
-- 置き方: repositories/ は Git で追わず、agentflow.yml の一覧から repos sync で clone と fetch をする。各プロダクトは独立したリポジトリのまま、履歴も CI も自分で持つ。版を固定したいときはサブモジュールにもできる。
+- 置き方: repositories/ は Git で追わず、agentflow.yml の一覧から repos sync（`npm run af -- repos sync`、人が PC で動かす）で clone と fetch をする。remote のない手元だけのリポジトリは人が置く。一覧にないフォルダは消さずに知らせる。名前は大文字と小文字の違いも含めて重ねない（repositories/ と .worktrees/ の場所になるため）。watcher は起動時に同じ確かめを network なしでし、repositories/ にないリポジトリのタスクはそのタスクだけ needs_human にする。各プロダクトは独立したリポジトリのまま、履歴も CI も自分で持つ。版を固定したいときはサブモジュールにもできる。
 - 監視: watcher は一覧のリポジトリごとに fetch し、GitHub の Issue、PR、CI の状態を定期的に確かめる。
 - 作業場所: local のときは1タスク1 worktree。claim したときに作り、その場所を DB のタスクに記録する。マージかクローズで消し、リース切れで ready に戻したときも消す。PC のスリープ明けは DB の記録から同じ worktree で続きを始める。依存パッケージのキャッシュは worktree 間で共有し、開発サーバーを並べて動かすときはタスクごとにポートを割り当てる。cloud を選んだタスクは worktree を作らず、タスクごとのブランチとクラウドのセッションで作業する（「作業場所: ローカルとクラウド」の節）。
 - 各リポジトリに置くもの: docs/product.md（方針、G1）、ci.yml、release.yml。

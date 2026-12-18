@@ -2,7 +2,8 @@
 # このファイルは守るパス。エージェントは変えられず、DB の settings 表への同期は
 # 人のコミットからだけ行う（agentflow-admin settings sync）。数値は初期値の案。
 
-repositories: []             # 最初のプロダクトは後で足す。例:
+repositories: []             # 最初のプロダクトは後で足す。いくつでも並べられる（README「複数のリポジトリを扱う」）
+                             # 足したら npm run af -- repos sync で repositories/ にそろえる（GitHub のものは clone か fetch）。例:
 #  - name: my-web
 #    remote: git@github.com:<あなた>/my-web.git
 #    stack: web
@@ -14,6 +15,7 @@ repositories: []             # 最初のプロダクトは後で足す。例:
 #    remote: git@github.com:<あなた>/my-game.git
 #    stack: game-unity
 #    watch: true             # false にすると監視だけ止める
+#    default_branch: main    # 既定のブランチが main でないときだけ書く
 #  - name: hello             # remote を書かないと、手元だけで回す（GitHub を使わない）
 #    stack: web              # repositories/hello に git のリポジトリを置く（scripts/local-demo-repo.sh で作れる）
 #                            # PR の代わりに repositories/hello にブランチを置き、マージは人が手元でする

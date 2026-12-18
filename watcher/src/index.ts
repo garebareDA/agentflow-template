@@ -9,10 +9,12 @@
 //   - 手元だけで回すリポジトリでは、人が手元でマージしたかを確かめる（syncLocal）
 //   - schedule と file_change のトリガーでタスクを作る（triggers.ts）
 // watcher はマージの処理を持たない（32）。
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type pg from "pg";
 import { dockerSettings, execModeFor, isLocalRepo, loadConfig, testWriterEnabled, type AgentflowConfig } from "../../taskdb/src/config.js";
 import { pool } from "../../taskdb/src/db.js";
+import { formatStatuses, isProblem, repoPath, strayRepos, syncRepos } from "../../taskdb/src/repos.js";
 import {
   busyAgents, claimFix, claimNext, claimTestWrite, claimPlan, claimStage, costForTask, costToday, enforceLimits, expireLeases,
   expireStageLeases, runsToday, transition, type Task,
@@ -63,6 +65,18 @@ export async function janitor(d: Deps): Promise<string[]> {
     }
   }
   return done;
+}
+
+/**
+ * タスクのリポジトリが repositories/ にないときの理由。あれば null。
+ * 複数のリポジトリのうち1つだけ置き忘れても、ほかのリポジトリのタスクは止めない。
+ */
+export function missingRepo(d: Deps, task: Task): string | null {
+  if (d.cfg.execution.local.runner !== "docker") return null;  // dry-run は worktree を作らない
+  const repo = d.cfg.repositories.find((r) => r.name === task.repo);
+  if (!repo || existsSync(repoPath(d.root, repo.name))) return null;
+  const how = isLocalRepo(repo) ? "git のリポジトリを置き" : "npm run af -- repos sync で clone し";
+  return `repositories/${repo.name} がない。${how}、task move で戻す`;
 }
 
 async function overBudget(d: Deps, task: Task): Promise<boolean> {
@@ -146,6 +160,12 @@ export async function tick(d: Deps): Promise<void> {
     if (!work) break;
     const { task, run } = work;
     tried.push(task.id);
+    const missing = missingRepo(d, task);
+    if (missing) {
+      await step(d, task.id, () => transition(db, task.id, task.version, "needs_human", ACTOR, missing));
+      log(`${task.id}: ${missing}`);
+      continue;
+    }
     let started = () => {};
     const startedP = new Promise<"started">((r) => { started = () => r("started"); });
     const runner: Runner = { run: (job, still) => { started(); return d.runner.run(job, still); } };
@@ -197,6 +217,12 @@ async function main(): Promise<void> {
   // Web アプリの QA は、PC の Claude Code の Claude in Chrome で確かめる（qa.mode: browser。README）
   const browserQa = cfg.repositories.some((r) => browserTarget(r)) ? new BrowserQa(browserQaSettings(cfg)) : null;
   // cloud のサーバーに要るものがそろっているかを、始めに一度だけ確かめる（足りなくても止めない）
+  // repositories/ が agentflow.yml の一覧とそろっているかを、始めに一度だけ確かめる（clone も fetch もしない）
+  if (cfg.execution.local.runner === "docker") {
+    const repos = await syncRepos(root, cfg, { network: false });
+    const strays = strayRepos(root, cfg);
+    if (repos.some(isProblem) || strays.length) console.error(`repositories:\n${formatStatuses(repos, strays)}`);
+  }
   const cloud = makeCloud(cfg, root);
   cloud?.check().then((ps) => ps.forEach((p) => console.error(`cloud: ${p}`))).catch(() => undefined);
   const d: Deps = {

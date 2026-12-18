@@ -200,8 +200,21 @@ export function validateConfig(raw: unknown): AgentflowConfig {
         if (q.path !== undefined && (typeof q.path !== "string" || !/^\/[^\s]*$/.test(q.path) || q.path.startsWith("//"))) problems.push(`repositories.${r.name}.qa.path は / で始まるパス`);
       }
     }
+    if (r.default_branch !== undefined && (typeof r.default_branch !== "string" || !/^[A-Za-z0-9._/-]+$/.test(r.default_branch) || r.default_branch.startsWith("-"))) {
+      problems.push(`repositories.${r.name}.default_branch はブランチの名前にする`);
+    }
     if (r.ci !== undefined) problems.push(...ciProblems(r));
   }
+  // repositories/<名前> と .worktrees/<名前> に置くので、名前は重ねない。Mac の既定は大文字と小文字を区別しないので、それも重なりとみる
+  const seen = new Map<string, string>();
+  for (const r of c.repositories ?? []) {
+    if (typeof r.name !== "string") continue;
+    const key = r.name.toLowerCase();
+    const prev = seen.get(key);
+    if (prev !== undefined) problems.push(`repositories の name が重なっている: ${prev} と ${r.name}（大文字と小文字だけの違いも重なる）`);
+    else seen.set(key, r.name);
+  }
+  const repoNames = new Set((c.repositories ?? []).map((r) => r.name));
   const triggerNames = new Set<string>();
   for (const t of c.triggers ?? []) {
     if (!TRIGGER_TYPES.has(t.type)) problems.push(`知らないトリガー: ${t.type}`);
@@ -225,6 +238,14 @@ export function validateConfig(raw: unknown): AgentflowConfig {
         && !x.split("/").includes("..");
       if (!Array.isArray(t.paths) || !t.paths.length || !t.paths.every(ok)) problems.push("file_change の paths は、リポジトリの中のパスの一覧にする（/ や .. や : で始めない）");
       if (t.branch !== undefined && (typeof t.branch !== "string" || !/^[A-Za-z0-9._/-]+$/.test(t.branch) || t.branch.startsWith("-"))) problems.push("file_change の branch はブランチの名前にする");
+    }
+    if (t.type === "github_issue" && t.repos !== undefined && t.repos !== "all") {
+      if (!Array.isArray(t.repos) || !t.repos.length || t.repos.some((x) => typeof x !== "string")) problems.push("github_issue の repos は all か、repositories にある名前の一覧にする");
+      else for (const x of t.repos as string[]) {
+        const r = (c.repositories ?? []).find((y) => y.name === x);
+        if (!r) problems.push(`github_issue の repos は repositories にある名前にする: ${x}`);
+        else if (!r.remote) problems.push(`github_issue の repos に手元だけのリポジトリは書けない（remote がない）: ${x}`);
+      }
     }
     if (t.type === "linear_issue") {
       const email = (x: unknown) => typeof x === "string" && /^[^@\s]+@[^@\s]+$/.test(x);
@@ -296,6 +317,7 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   if (c.execution && !modes.has(c.execution.default)) problems.push("execution.default は local か cloud");
   for (const [repo, mode] of Object.entries(c.execution?.repos ?? {})) {
     if (!modes.has(mode)) problems.push(`execution.repos.${repo} は local か cloud`);
+    if (!repoNames.has(repo)) problems.push(`execution.repos の ${repo} が repositories にない（名前を合わせる）`);
   }
   if (c.execution?.cloud?.network === "full") problems.push("execution.cloud.network を full にしない");
   if (c.execution?.local && !["limited", "none"].includes(c.execution.local.network)) {

@@ -62,6 +62,7 @@ cat <<'EOF'
 次の手順:
   1. 試しのリポジトリを作る:      scripts/local-demo-repo.sh hello
   2. agentflow.yml の repositories に足し、execution.local.runner を docker にしてコミットする
+     （GitHub のリポジトリも並べられる。足したら npm run af -- repos sync で repositories/ にそろえる）
   3. タスクを作る:                npm run af -- task create --repo hello --title "..." --criterion "..." --ready
   4. watcher を起こす:            npm run watch
   5. 知らせを待つ。approved になったら repositories/hello で中身を見て、自分でマージする
