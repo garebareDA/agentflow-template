@@ -11,6 +11,7 @@ import type { Task } from "../../taskdb/src/tasks.js";
 import type { Deps } from "./build.js";
 import { git } from "./git.js";
 import type { CiRunner, CiStepResult } from "./local-ci.js";
+import { imageForRepo } from "./preflight.js";
 import { okTestPath } from "./testwrite.js";
 
 const TAIL = 1500;
@@ -141,7 +142,9 @@ export async function checkProofs(
     if (failures.length) return { state: "checked", passed: [], failures };
   }
 
-  const base = { worktree: wtPath, image: p.image, network: "none" as const, timeoutMinutes: p.timeoutMinutes, memory: ds.memory, cpus: ds.cpus };
+  // proof.image を書かなければ、リポジトリの lean-toolchain に合う image（preflight.ts）
+  const image = d.cfg.proof?.image ?? imageForRepo(repo.name) ?? p.image;
+  const base = { worktree: wtPath, image, network: "none" as const, timeoutMinutes: p.timeoutMinutes, memory: ds.memory, cpus: ds.cpus };
   const stop = () => { throw new Error("proof の確認の途中で担当が外れたので止めた"); };
   const built = await d.ci.step({ ...base, name: `agentflow-proof-${task.id}-build`, command: p.build }, isStillOurs);
   if (built.stopped) stop();

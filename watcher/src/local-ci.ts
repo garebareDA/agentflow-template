@@ -11,6 +11,7 @@ import type { Task } from "../../taskdb/src/tasks.js";
 import type { Deps } from "./build.js";
 import { git } from "./git.js";
 import { matches } from "./guard.js";
+import { imageForRepo } from "./preflight.js";
 
 export interface CiJob {
   name: string;          // コンテナの名前
@@ -125,7 +126,7 @@ export async function localCi(
 
   const ds = dockerSettings(d.cfg);
   const minutes = c.timeout_minutes ?? 20;
-  const base = { worktree: wtPath, image: c.image ?? ds.image, timeoutMinutes: minutes, memory: ds.memory, cpus: ds.cpus };
+  const base = { worktree: wtPath, image: c.image ?? imageForRepo(repo.name) ?? ds.image, timeoutMinutes: minutes, memory: ds.memory, cpus: ds.cpus };
   const failures: string[] = [];
   const stop = () => { throw new Error("CI の途中で担当が外れたので止めた"); };
 

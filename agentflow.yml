@@ -117,8 +117,8 @@ limits:                      # リトライとコストの上限（回数は既�
   max_cost_usd_per_task: null
   daily_budget_usd: null     # 設定すると、超えた日は新しい claim を止める
 
-notify:                      # 知らせ先。まずは GitHub の通知だけ（レビュアー指名と needs_human ラベル）
-  via: [github]
+notify:                      # 知らせ先。github は PR のレビュアー指名と needs_human ラベル
+  via: [github, desktop]     # desktop は PC の通知（approved、needs_human、承認待ち、動かす前の確かめで止まったとき）
   digest:                    # 承認待ちを1日1回まとめる（false で止める）
     hour: 9                  # この時（PC の時刻）を過ぎた最初の回に出す
     # repo: my-web           # 書いたら、この GitHub のリポジトリの Issue にも毎日コメントする

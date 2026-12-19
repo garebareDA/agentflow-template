@@ -287,6 +287,16 @@ GitHub との同期（PC は外から届かないので、`watcher.poll_seconds`
 
 1日1回（`merge.audit_bot_merges: daily`）、許可した人以外がマージした PR と、PR を通らずに既定のブランチへ入ったコミットを探し、見つけたら警告の Issue を立てます。
 
+## 動かす前の確かめと、PC の通知
+watcher は周回ごとに次を確かめ、止める理由があれば新しい仕事を取りません（動いているものは止めません）。
+
+- **エージェントの image**: `runner/` の Dockerfile と run-agent.sh、`.env` の `CLAUDE_CODE_VERSION`、Lean の版から作ったハッシュを、image のラベル（`agentflow.inputs`）と比べます。ないか古ければ止めます。`npm run local:up` が、ないか古い image だけを作り直します
+- **Lean の版**: 各リポジトリの既定のブランチの `lean-toolchain` を読み、版ごとの image（例: `agentflow-agent:lean-v4.37.1`）を、書く役、レビュー、QA、proof の確認、手元の CI に使います。`.env` の `LEAN_TOOLCHAIN` と同じ版なら既定の image を使います。Lean のリポジトリだけなら、`LEAN_TOOLCHAIN` は空にしておくと既定の image が小さく済みます
+- **マイグレーション**: `taskdb/migrations/` に DB に入れていないものがあれば止めます。`scripts/db-migrate.sh`（`local:up` でも入る）で入れます
+- **設定**: `agentflow.yml` の最後のコミットが DB の settings に同期されていなければ、ログで知らせます。`local:up` は、人のコミットなら自動で同期します。watcher は同期しません（watcher のロールが DB の決まりを変えられないようにするため、10）
+
+`notify.via` に `desktop` を書くと（既定）、PC の通知でも知らせます。タスクが approved か needs_human になったとき、承認待ちが増えたとき、上の確かめで止まったときです。Mac は `osascript`、Linux は `notify-send` を使い、なければ何もしません。
+
 ## 承認待ちを1日1回まとめて見る
 watcher は毎日 `notify.digest.hour` 時（PC の時刻、既定 9 時）を過ぎた最初の回に、人が止めているものを1つの一覧にします。
 - マージ待ち（approved）、manual の条件を確かめる待ち、needs_human とその理由、人の承認待ち

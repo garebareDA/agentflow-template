@@ -449,3 +449,64 @@ test("main の .claude/skills/ にあるスキルは、watcher が自動で DB �
   assert.deepEqual(await mine(), []);
   await db.end();
 });
+
+test("動かす前の確かめ: image がないか古いと止め、Lean のリポジトリには版ごとの image を使う", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { preflight, expectedImages } = await import("../watcher/src/preflight.js");
+  const { cpSync } = await import("node:fs");
+  const { root, cfg } = setup();
+  cpSync("runner", join(root, "runner"), { recursive: true });
+  cpSync(join("taskdb", "migrations"), join(root, "taskdb", "migrations"), { recursive: true });
+  const lean = join(root, "repositories", "prover");
+  mkdirSync(lean, { recursive: true });
+  sh(lean, "init", "-q", "-b", "main");
+  writeFileSync(join(lean, "lean-toolchain"), "leanprover/lean4:v4.37.1\n");
+  sh(lean, "add", ".");
+  sh(lean, "commit", "-q", "-m", "init");
+  cfg.repositories.push({ name: "prover", stack: "lean" });
+
+  const env = { CLAUDE_CODE_VERSION: "2.1.0" } as NodeJS.ProcessEnv;
+  const { images, byRepo } = await expectedImages(root, cfg, env);
+  assert.deepEqual(images.map((i) => [i.tag, i.leanToolchain, i.repos]), [
+    ["agentflow-agent:latest", "", ["hello"]],
+    ["agentflow-agent:lean-v4.37.1", "leanprover/lean4:v4.37.1", ["prover"]],
+  ]);
+  assert.equal(byRepo.get("prover"), "agentflow-agent:lean-v4.37.1");
+
+  const saved = { c: process.env.CLAUDE_CODE_VERSION, l: process.env.LEAN_TOOLCHAIN };
+  process.env.CLAUDE_CODE_VERSION = "2.1.0";
+  delete process.env.LEAN_TOOLCHAIN;
+  try {
+    const missing = await preflight({ db, cfg, root }, async () => null);
+    assert.equal(missing.blocking.filter((b) => b.startsWith("image ")).length, 2);
+    assert.match(missing.blocking.join("\n"), /lean-v4\.37\.1（prover が使う）がない/);
+    const labels = new Map(images.map((i) => [i.tag, i.inputs]));
+    const ok = await preflight({ db, cfg, root }, async (t) => labels.get(t) ?? null);
+    assert.equal(ok.blocking.filter((b) => b.startsWith("image ")).length, 0);
+    const stale = await preflight({ db, cfg, root }, async () => "old");
+    assert.match(stale.blocking.join("\n"), /が古い/);
+  } finally {
+    process.env.CLAUDE_CODE_VERSION = saved.c;
+    if (saved.l !== undefined) process.env.LEAN_TOOLCHAIN = saved.l;
+  }
+  await db.end();
+});
+
+test("PC の通知: 前の周回の後に approved、needs_human、承認待ちになったものだけを知らせる", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { DesktopWatch } = await import("../watcher/src/desktop.js");
+  const sent: Array<[string, string]> = [];
+  const w = new DesktopWatch((t, b) => sent.push([t, b]));
+  const before = await createTask(db, { title: "前からあるもの", repo: "hello", criteria: [{ kind: "checklist", body: "x" }] }, "test", 3);
+  await transition(db, before.id, before.version, "needs_human", "test", "前");
+  assert.equal(await w.check(db, []), 0);   // 始めの周回は昔の分を出さない
+
+  const t = await createTask(db, { title: "通知の試験", repo: "hello", criteria: [{ kind: "checklist", body: "x" }] }, "test", 3);
+  await transition(db, t.id, t.version, "needs_human", "test", "決めてほしい");
+  await db.query("insert into approval_requests (task_id, kind, target, summary, requested_by) values ($1, 'skill', 'sk_x', 'スキル x', 'builder')", [t.id]);
+  assert.equal(await w.check(db, ["image がない"]), 3);
+  assert.deepEqual(sent.map((s) => s[0]), ["agentflow: 止まっている", "agentflow: 通知の試験", "agentflow: 承認待ち"]);
+  assert.match(sent[1]![1], /人の判断待ち: 決めてほしい/);
+  assert.equal(await w.check(db, ["image がない"]), 0);   // 同じものは二度出さない
+  await db.end();
+});

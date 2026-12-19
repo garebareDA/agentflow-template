@@ -28,6 +28,8 @@ import { runTestWriter } from "./testwrite.js";
 import { sweepAcceptance } from "./acceptance.js";
 import { withSkills } from "./skills.js";
 import { syncSkillFiles } from "./skill-sync.js";
+import { DesktopWatch, desktopEnabled } from "./desktop.js";
+import { imageForRepo, preflight, setRepoImages, type Preflight } from "./preflight.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { LinearMcp, mcpSettings } from "./linear.js";
@@ -37,7 +39,7 @@ import { listWorktreeDirs, removeWorktree } from "./git.js";
 import { AppTokens, GitHub } from "./github.js";
 import { makeCi } from "./local-ci.js";
 import { makeCloud } from "./cloud.js";
-import { DockerRunner, DryRunner, type Runner } from "./runner.js";
+import { DockerRunner, DryRunner, type Job, type Runner } from "./runner.js";
 
 /** 新しい claim を止める理由。なければ null。 */
 export async function claimBlocked(db: pg.Pool, cfg: AgentflowConfig): Promise<string | null> {
@@ -127,6 +129,8 @@ export async function claimWork(
   return null;
 }
 
+const warned = new Set<string>();
+
 export async function tick(d: Deps): Promise<void> {
   const { db, cfg, log } = d;
   await step(d, "PR の同期", () => syncPrs(d));
@@ -152,6 +156,16 @@ export async function tick(d: Deps): Promise<void> {
   await step(d, "リポジトリの外のテストの片付け", () => sweepAcceptance(d));
   await step(d, "スキルの同期", () => syncSkillFiles(d));
 
+  // 動かす前の確かめ（image、Lean の版、マイグレーション、設定）。止める理由があれば新しい仕事を取らない
+  const pre: { r: Preflight | null } = { r: null };
+  await step(d, "動かす前の確かめ", async () => {
+    pre.r = await preflight(d, d.imageLabel);
+    setRepoImages(pre.r.byRepo);
+    for (const w of pre.r.warnings) if (!warned.has(w)) { warned.add(w); log(w); }
+  });
+  if (d.desktop) await step(d, "PC の通知", () => d.desktop!.check(db, pre.r?.blocking ?? []));
+  if (pre.r?.blocking.length) return log(`新しい claim を止めている: ${pre.r.blocking.join(" / ")}`);
+
   const blocked = await claimBlocked(db, cfg);
   if (blocked) return log(`新しい claim を止めている: ${blocked}`);
 
@@ -174,7 +188,9 @@ export async function tick(d: Deps): Promise<void> {
     let started = () => {};
     const startedP = new Promise<"started">((r) => { started = () => r("started"); });
     // どの役の実行にも、人が承認したスキルを足す（skills.ts）
-    const runner: Runner = { run: async (job, still) => { started(); return d.runner.run(await withSkills(d, task, job), still); } };
+    // リポジトリの Lean の版に合う image も選ぶ（preflight.ts）
+    const prepare = async (job: Job) => ({ ...(await withSkills(d, task, job)), image: job.image ?? imageForRepo(task.repo) });
+    const runner: Runner = { run: async (job, still) => { started(); return d.runner.run(await prepare(job), still); } };
     const cloud: Runner | null = d.cloud
       ? { run: async (job, still) => { started(); return d.cloud!.run(await withSkills(d, task, job), still); } }
       : null;
@@ -236,7 +252,7 @@ async function main(): Promise<void> {
   const d: Deps = {
     db: pool("agent"), cfg, root, log: console.log, browserQa,
     runner: makeRunner(cfg, root), github: tokens ? new GitHub(tokens) : null, linear, ci: makeCi(cfg),
-    cloud,
+    cloud, desktop: desktopEnabled(cfg) ? new DesktopWatch() : null,
   };
   const once = process.argv.includes("--once");
   let stop = false;

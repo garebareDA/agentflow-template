@@ -18,6 +18,7 @@ export interface Job {
   timeoutMinutes: number;
   model?: string;          // reviewer_model など、役ごとに変えるとき
   files?: Record<string, string>;  // /out に置くほかのファイル（名前 → 中身）。メモリの本文など
+  image?: string;          // リポジトリの Lean の版に合わせた image（preflight.ts）。なければ既定の image
 }
 
 /** /out に置くファイルの名前は、1つの名前だけ（パスにしない）。 */
@@ -132,7 +133,7 @@ export function dockerArgs(job: Job, o: DockerOptions, name: string, env = proce
     args.push("--network", o.internalNetwork, "-e", `HTTPS_PROXY=${o.proxyUrl}`, "-e", `HTTP_PROXY=${o.proxyUrl}`,
       "-e", "NO_PROXY=localhost,127.0.0.1");
   }
-  args.push(o.image);
+  args.push(job.image ?? o.image);
   return args;
 }
 

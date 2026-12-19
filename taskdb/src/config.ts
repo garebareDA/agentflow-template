@@ -206,6 +206,9 @@ export function validateConfig(raw: unknown): AgentflowConfig {
       }
     }
   }
+  for (const v of c.notify?.via ?? []) {
+    if (!["github", "desktop"].includes(v)) problems.push(`notify.via は github か desktop: ${v}`);
+  }
   if (c.merge?.by !== "human") problems.push("merge.by は human しか受け付けない（エージェントはマージしない）");
   if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
   for (const r of c.repositories ?? []) {

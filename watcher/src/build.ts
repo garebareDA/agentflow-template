@@ -14,6 +14,7 @@ import {
   pointsInto, pushBranch, pushLocal,
 } from "./git.js";
 import { materializeOutside } from "./acceptance.js";
+import type { DesktopWatch } from "./desktop.js";
 import type { GitHub } from "./github.js";
 import type { LinearSource } from "./linear.js";
 import type { CiRunner } from "./local-ci.js";
@@ -39,6 +40,8 @@ export interface Deps {
   log: (s: string) => void;
   push?: typeof pushBranch;   // 試験で差し替える
   ci?: CiRunner | null;       // 手元だけのときの CI と proof の確認（docker のランナーのときだけ）
+  desktop?: DesktopWatch | null;  // PC の通知（notify.via: desktop）
+  imageLabel?: (tag: string) => Promise<string | null>;   // 試験で差し替える（preflight.ts）
   cloud?: Runner | null;      // execution.cloud.provider を書いたときだけ（人が用意したサーバーの Docker）
 }
 

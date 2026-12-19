@@ -2,8 +2,9 @@
 # 手元で動かす準備をまとめてする。何度動かしてもよい。
 #   1. .env と必要な値を確かめる
 #   2. DB（Postgres）と出口（squid、エージェント用と CI の依存パッケージ用）を docker compose で起こし、まだ入れていないマイグレーションを入れる
-#   3. エージェントのコンテナの image を作る（まだなければ）
-#   4. watcher と CLI を作る（npm ci と build）
+#   3. watcher と CLI を作る（npm ci と build）
+#   4. エージェントのコンテナの image を作る（ないか古いもの。リポジトリの Lean の版ごとにも作る）
+#   5. agentflow.yml を DB の settings に同期する（人のコミットのときだけ）
 # 終わったら、README の「手元で動かす」の続き（リポジトリを足す、タスクを作る、watcher を起こす）をする。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -44,19 +45,36 @@ docker compose exec -T db pg_isready -U postgres -d agentflow >/dev/null || fail
 say "DB にまだ入れていないマイグレーションを入れる"
 scripts/db-migrate.sh || fail "マイグレーションを入れられない（前の版の DB なら、scripts/db-migrate.sh --baseline <入れてある番号>）"
 
-say "エージェントの image を確かめる"
-if docker image inspect agentflow-agent:latest >/dev/null 2>&1; then
-  echo "agentflow-agent:latest はある（Claude Code の版を上げるときは作り直す）"
-else
-  [ -n "${CLAUDE_CODE_VERSION:-}" ] \
-    || fail ".env に CLAUDE_CODE_VERSION（固定する Claude Code の版。例: npm view @anthropic-ai/claude-code version で見た値）を書く"
-  docker build --build-arg "CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION}" --build-arg "LEAN_TOOLCHAIN=${LEAN_TOOLCHAIN:-}" \
-    -t agentflow-agent:latest runner/
-fi
-
 say "watcher と CLI を作る"
 npm ci
 npm run build
+
+say "エージェントの image を確かめる"
+[ -n "${CLAUDE_CODE_VERSION:-}" ] \
+  || fail ".env に CLAUDE_CODE_VERSION（固定する Claude Code の版。例: npm view @anthropic-ai/claude-code version で見た値）を書く"
+# 要る image は、既定の 1 つと、リポジトリの lean-toolchain の版ごとに 1 つ（watcher/src/preflight.ts）。
+# runner/ の中身、Claude Code の版、Lean の版のハッシュを image のラベルに残し、違えば作り直す
+plan=$(node --env-file-if-exists=.env dist/watcher/src/images-cli.js) || fail "要る image を調べられない"
+while IFS=$'\t' read -r state tag lean inputs repos; do
+  [ -n "$state" ] || continue
+  [ "$lean" = "-" ] && lean=""
+  if [ "$state" = "ok" ]; then
+    echo "$tag はそろっている${repos:+（$repos が使う）}"
+    continue
+  fi
+  echo "$tag を作る（$([ "$state" = missing ] && echo ない || echo 古い)。Lean: ${lean:-入れない}${repos:+、$repos が使う}）"
+  docker build --label "agentflow.inputs=$inputs" \
+    --build-arg "CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION}" --build-arg "LEAN_TOOLCHAIN=$lean" \
+    -t "$tag" runner/ || fail "image $tag を作れない"
+done <<<"$plan"
+
+say "設定を DB に同期する"
+# 人のコミットからだけ同期する（10）。コミットしていない変更や、ボットのコミットなら同期せずに理由を出す
+if out=$(npm run --silent af-admin -- settings sync 2>&1); then
+  echo "agentflow.yml を DB の settings に同期した"
+else
+  echo "同期しなかった: $(printf '%s' "$out" | tail -1)"
+fi
 
 say "準備ができた"
 cat <<'EOF'
