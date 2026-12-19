@@ -27,6 +27,7 @@ import { runPlanner } from "./plan.js";
 import { runTestWriter } from "./testwrite.js";
 import { sweepAcceptance } from "./acceptance.js";
 import { withSkills } from "./skills.js";
+import { syncSkillFiles } from "./skill-sync.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { LinearMcp, mcpSettings } from "./linear.js";
@@ -149,6 +150,7 @@ export async function tick(d: Deps): Promise<void> {
     if (cleaned.length) log(`使い終わった worktree を片付けた: ${cleaned.length} 件`);
   }
   await step(d, "リポジトリの外のテストの片付け", () => sweepAcceptance(d));
+  await step(d, "スキルの同期", () => syncSkillFiles(d));
 
   const blocked = await claimBlocked(db, cfg);
   if (blocked) return log(`新しい claim を止めている: ${blocked}`);

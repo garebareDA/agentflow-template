@@ -12,6 +12,8 @@ export interface Skill {
   body: string;
   scope: string;
   status: "proposed" | "active" | "retired";
+  source: "manual" | "agent" | "repo" | "template";   // repo と template は、人がマージしたファイルから watcher が入れたもの（013）
+  source_path: string | null;
   created_by: string;
   approved_by: string | null;
 }
@@ -29,7 +31,7 @@ export function checkSkill(s: { name: string; description: string; body: string;
 }
 
 /** SKILL.md の文から、frontmatter の name と description、本文を読む。 */
-export function parseSkillMarkdown(text: string): { name?: string; description?: string; body: string } {
+export function parseSkillMarkdown(text: string): { name?: string; description?: string; body: string; humanOnly?: true } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
   if (!m) return { body: text.trim() };
   const field = (k: string) => {
@@ -38,7 +40,11 @@ export function parseSkillMarkdown(text: string): { name?: string; description?:
     if (f.startsWith('"')) { try { return JSON.parse(f) as string; } catch { return f; } }
     return f.replace(/^'(.*)'$/, "$1");
   };
-  return { name: field("name"), description: field("description"), body: m[2]!.trim() };
+  const out: { name?: string; description?: string; body: string; humanOnly?: true } =
+    { name: field("name"), description: field("description"), body: m[2]!.trim() };
+  // disable-model-invocation: true は、人が /名前 で呼ぶだけのスキル。エージェントには渡さない
+  if (field("disable-model-invocation") === "true") out.humanOnly = true;
+  return out;
 }
 
 /** コンテナに置く SKILL.md。説明は1行にして、YAML の文字列として書く。 */
@@ -48,15 +54,33 @@ export function skillMarkdown(s: Pick<Skill, "name" | "description" | "body">): 
 }
 
 export async function addSkill(
-  db: Q, s: { name: string; description: string; body: string; scope: string; createdBy: string; sourceTask?: string },
+  db: Q, s: { name: string; description: string; body: string; scope: string; createdBy: string; sourceTask?: string; manual?: boolean },
 ): Promise<Skill> {
   const bad = checkSkill(s);
   if (bad) throw new Error(bad);
+  // source を書けるのは人のロールだけ（エージェントのロールの提案は agent のまま）
   const r = await db.query<Skill>(
-    `insert into skills (id, name, description, body, scope, source_task, created_by)
-     values ($1, $2, $3, $4, $5, $6, $7) returning *`,
+    `insert into skills (id, name, description, body, scope, source_task, created_by${s.manual ? ", source" : ""})
+     values ($1, $2, $3, $4, $5, $6, $7${s.manual ? ", 'manual'" : ""}) returning *`,
     [newId("sk"), s.name, s.description, s.body, s.scope, s.sourceTask ?? null, s.createdBy]);
   return r.rows[0]!;
+}
+
+/** 人がマージしたファイルから入れる（af_sync_skill）。返すのは added、updated、same、kept のどれか。 */
+export async function syncSkill(
+  db: Q, s: { source: "repo" | "template"; scope: string; name: string; description: string; body: string; path: string; sha: string },
+): Promise<string> {
+  const bad = checkSkill(s);
+  if (bad) throw new Error(bad);
+  const r = await db.query<{ r: string }>("select af_sync_skill($1, $2, $3, $4, $5, $6, $7) as r",
+    [s.source, s.scope, s.name, s.description, s.body, s.path, s.sha]);
+  return r.rows[0]!.r;
+}
+
+/** ファイルから消えたものを retired にする。 */
+export async function retireSyncedSkills(db: Q, source: "repo" | "template", scope: string, keep: string[]): Promise<number> {
+  const r = await db.query<{ n: number }>("select af_retire_synced_skills($1, $2, $3::text[]) as n", [source, scope, keep]);
+  return r.rows[0]!.n;
 }
 
 /** 人が承認する。同じ範囲で同じ名前の active なものは retired にする。 */

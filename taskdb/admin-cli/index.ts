@@ -29,7 +29,8 @@ const HELP = `agentflow-admin <command>
                                             人のレビューの指摘を足し、直しに戻す（手元だけで回すとき。GitHub では PR に書く）
   skill add --file <SKILL.md> --scope global|repo:<名前>|stack:<名前> --by <GitHub ID> [--name <名前>] [--description <説明>]
                                             スキルを足して active にする（name と description は SKILL.md の frontmatter からも読む）
-  skill list [--all]                        スキルの一覧（--all で proposed と retired も）
+  skill list [--all]                        スキルの一覧（--all で proposed と retired も）。source が repo と template のものは、
+                                            main の .claude/skills/ から watcher が自動で入れたもの
   skill show --id <id>                      スキルの本文を見る（エージェントの提案を承認する前に）
   skill retire --id <id> --by <GitHub ID>   スキルを使わないようにする
                                             エージェントが提案したスキルは queue に載る。approve --request <id> で active になる
@@ -188,7 +189,7 @@ async function main(): Promise<void> {
       if (!name || !description) throw new Error("--name と --description を付けるか、SKILL.md の frontmatter に name と description を書く");
       const by = need(a, "by");
       const s = await withTx(db, async (c) => {
-        const added = await addSkill(c, { name, description, body: parsed.body, scope: need(a, "scope"), createdBy: by });
+        const added = await addSkill(c, { name, description, body: parsed.body, scope: need(a, "scope"), createdBy: by, manual: true });
         const active = await approveSkill(c, added.id, by);
         await c.query("insert into approvals (kind, target, approved_by) values ('skill', $1, $2)", [added.id, by]);
         return active;
@@ -196,7 +197,7 @@ async function main(): Promise<void> {
       print({ id: s.id, name: s.name, scope: s.scope, status: s.status });
     } else if (group === "skill" && cmd === "list") {
       const r = await db.query(
-        `select id, name, scope, status, description, created_by, approved_by, updated_at from skills
+        `select id, name, scope, status, source, source_path, description, created_by, approved_by, updated_at from skills
           ${a.flags.all ? "" : "where status = 'active'"} order by scope, name, updated_at desc`);
       print(r.rows);
     } else if (group === "skill" && cmd === "show") {

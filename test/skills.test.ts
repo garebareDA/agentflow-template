@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const skill = (over: Partial<Skill> = {}): Skill => ({
   id: "sk_1", name: "lean-proof", description: "Lean の証明を書くとき。\n手順をまとめる", body: "1. lake build\n", scope: "stack:lean",
-  status: "active", created_by: "me", approved_by: "me", ...over,
+  status: "active", source: "manual", source_path: null, created_by: "me", approved_by: "me", ...over,
 });
 
 test("スキル: SKILL.md の frontmatter を読み、書き戻す", () => {
@@ -18,6 +18,7 @@ test("スキル: SKILL.md の frontmatter を読み、書き戻す", () => {
   assert.deepEqual(parseSkillMarkdown(md), { name: "lean-proof", description: "Lean の証明を書くとき。 手順をまとめる", body: "1. lake build" });
   assert.deepEqual(parseSkillMarkdown("---\nname: a\ndescription: 'b'\n---\nc"), { name: "a", description: "b", body: "c" });
   assert.deepEqual(parseSkillMarkdown("本文だけ"), { body: "本文だけ" });
+  assert.equal(parseSkillMarkdown("---\nname: a\ndescription: b\ndisable-model-invocation: true\n---\nc").humanOnly, true);
 });
 
 test("スキル: 名前と範囲を確かめる", () => {

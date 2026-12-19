@@ -1,5 +1,6 @@
 // 人が承認したスキル（DB の skills）を、エージェントの実行に渡す。
 //   - タスクの範囲（global、repo:<名前>、stack:<名前>）に合う active なものを /out/skill--<名前>.md に置く
+//     （人が足したもの、承認した提案、main の .claude/skills/ から自動で入れたもの。skill-sync.ts）
 //   - run-agent.sh がコンテナの ~/.claude/skills/<名前>/SKILL.md に写し、Claude Code のスキルとして読まれる
 //   - プロンプトには一覧を足す。合うものは必ず使う（AGENTS.md「リポジトリのルールとスキル」）
 import type pg from "pg";
@@ -28,5 +29,7 @@ export function attachSkills(job: Job, skills: Skill[]): Job {
 
 export async function withSkills(d: { db: pg.Pool; cfg: AgentflowConfig }, task: { repo: string }, job: Job): Promise<Job> {
   const stack = d.cfg.repositories.find((r) => r.name === task.repo)?.stack;
-  return attachSkills(job, await skillsFor(d.db, task.repo, stack));
+  // そのリポジトリの .claude/skills/ から入れたものは、worktree にあって Claude Code が読むので、重ねて置かない
+  const skills = (await skillsFor(d.db, task.repo, stack)).filter((s) => !(s.source === "repo" && s.scope === `repo:${task.repo}`));
+  return attachSkills(job, skills);
 }

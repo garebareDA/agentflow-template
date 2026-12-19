@@ -356,7 +356,18 @@ npm run af-admin -- approve --request 12 --by <自分>
 使うには、エージェントの image に Lean を入れます。`.env` の `LEAN_TOOLCHAIN` にリポジトリの `lean-toolchain` と同じ版（例: `leanprover/lean4:v4.15.0`）を書き、`docker rmi agentflow-agent:latest` してから `npm run local:up` で作り直してください。コンテナはネットワークに出られないので、版は image に固定されます。リポジトリの依存（`lake-manifest.json` の packages）は、今は扱えません。
 
 ## エージェントが使うスキル（DB の skills）
-エージェントに使わせたいスキル（Claude Code の `SKILL.md`）は DB に入れます。watcher はタスクの範囲（`global`、`repo:<名前>`、`stack:<名前>`）に合う active なスキルを、コンテナの `~/.claude/skills/<名前>/SKILL.md` に置き、プロンプトに一覧を足します。同じ名前なら repo、stack、global の順に近いものを使います。エージェントは「合うスキルは必ず使う」（AGENTS.md）ので、結果の summary に使ったスキルの名前が残ります。リポジトリの `.claude/skills/` にあるスキルも、今までどおり使われます。
+エージェントに使わせたいスキル（Claude Code の `SKILL.md`）は DB に入れます。
+
+**人がマージしたスキルのファイルは、watcher が周回ごとに自動で入れます**（入れたときから active）。
+
+| 置き場所 | 範囲 | source |
+|---|---|---|
+| テンプレートにコミットした `.claude/skills/<名前>/SKILL.md` | `global` | template |
+| 各リポジトリの既定のブランチ（main）の `.claude/skills/<名前>/SKILL.md` | `repo:<名前>` | repo |
+
+中身が変わったら入れ直し、ファイルが消えたら retired にします。作業ブランチにだけあるものは入れません。frontmatter に `disable-model-invocation: true` があるもの（人が `/名前` で呼ぶだけのもの。例: `setup`）は入れません。同じ範囲と名前で人が `skill add` したものがあれば、そちらを残します。
+
+watcher はタスクの範囲（`global`、`repo:<名前>`、`stack:<名前>`）に合う active なスキルを、コンテナの `~/.claude/skills/<名前>/SKILL.md` に置き、プロンプトに一覧を足します。同じ名前なら repo、stack、global の順に近いものを使います。エージェントは「合うスキルは必ず使う」（AGENTS.md）ので、結果の summary に使ったスキルの名前が残ります。リポジトリの `.claude/skills/` にあるスキルも、今までどおり使われます。
 
 ```bash
 npm run af-admin -- skill add --file path/to/SKILL.md --scope repo:hello --by <自分>   # 足すと active

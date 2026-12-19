@@ -12,6 +12,10 @@ dist/
 .worktrees/
 # リポジトリの外に置いた受け入れテストと Lean の仕様（released になったら watcher が消す）
 .acceptance/
+# テンプレートの受け入れテストと Lean の仕様の置き場所。場所だけを残し、中身はコミットしない
+tests/acceptance/*
+!tests/acceptance/.gitkeep
+.agentflow/
 *.log
 
 # Nix

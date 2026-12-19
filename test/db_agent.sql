@@ -32,4 +32,15 @@ select pg_temp.expect_error($$insert into skills (id, name, description, body, s
 select pg_temp.expect_error($$insert into skills (id, name, description, body, scope, created_by) values ('sk_3', 'x', 'x', 'x', 'global', 'builder')$$, 'エージェントが global のスキルを足す');
 select pg_temp.expect_error($$update skills set status = 'active' where id = 'sk_1'$$, 'エージェントがスキルを active にする');
 select pg_temp.expect_error($$insert into skills (id, name, description, body, scope, created_by) values ('sk_4', 'Bad Name', 'x', 'x', 'repo:web', 'builder')$$, 'スキルの名前が不正');
+select pg_temp.expect_error($$select af_sync_skill('agent', 'repo:web', 'x', 'x', 'x', 'p', 's')$$, 'エージェントの提案をファイルから入れたことにする');
+select pg_temp.expect_error($$select af_sync_skill('template', 'repo:web', 'x', 'x', 'x', 'p', 's')$$, 'template のスキルを global 以外に入れる');
+select pg_temp.expect_error($$select af_sync_skill('repo', 'global', 'x', 'x', 'x', 'p', 's')$$, 'repo のスキルを global に入れる');
+select pg_temp.expect_error($$set agentflow.skill_sync = 'on'; insert into skills (id, name, description, body, scope, created_by, status) values ('sk_5', 'x', 'x', 'x', 'repo:web', 'builder', 'active')$$, '設定を変えて active で入れる');
+select af_sync_skill('repo', 'repo:web', 'fmt', '整形', '手順', '.claude/skills/fmt/SKILL.md', 'a1');
+select pg_temp.expect_error($$select 1/(select count(*) - 1 from skills where name = 'fmt' and status = 'active' and source = 'repo')$$, 'ファイルから入れたスキルが active でない');
+select af_sync_skill('repo', 'repo:web', 'fmt', '整形', '手順2', '.claude/skills/fmt/SKILL.md', 'a2');
+select pg_temp.expect_error($$select 1/(select count(*) - 1 from skills where name = 'fmt' and status = 'retired')$$, '変わったスキルの前の版が retired でない');
+select af_retire_synced_skills('repo', 'repo:web', array[]::text[]);
+-- 2つの版がどちらも retired になっていれば 0 で割る
+select pg_temp.expect_error($$select 1/((select count(*) from skills where name = 'fmt' and status = 'retired') - 2)$$, '消えたスキルが active のまま');
 select 'agent checks passed' as result;

@@ -1,6 +1,7 @@
 ---
 name: setup
 description: 人がこのテンプレートを自分の PC で動かす準備をするときに使う（/setup）。道具の確認、.env、DB と出口、エージェントの image、試しのリポジトリとタスクまでを順に進める。エージェントのタスクの中では使わない。
+disable-model-invocation: true
 ---
 # 手元で動かす準備
 

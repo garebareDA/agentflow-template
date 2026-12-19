@@ -405,3 +405,47 @@ test("手元だけ: リポジトリの外に置いた Lean の仕様は、書く
   await db.end();
   await human.end();
 });
+
+test("main の .claude/skills/ にあるスキルは、watcher が自動で DB に入れ、消えたら retired にする", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { syncSkillFiles } = await import("../watcher/src/skill-sync.js");
+  const { skillsFor } = await import("../taskdb/src/skills.js");
+  const { root, human, cfg } = setup();
+  const name = `hello${Date.now()}`;
+  const { renameSync } = await import("node:fs");
+  renameSync(human, join(root, "repositories", name));
+  const repo = join(root, "repositories", name);
+  cfg.repositories = [{ name, stack: "web" }];
+  const write = (p: string, body: string) => { mkdirSync(join(repo, p, ".."), { recursive: true }); writeFileSync(join(repo, p), body); };
+  write(".claude/skills/fmt/SKILL.md", "---\nname: fmt\ndescription: 整形する\n---\n\nnpm run fmt\n");
+  write(".claude/skills/only-me/SKILL.md", "---\nname: only-me\ndescription: 人だけ\ndisable-model-invocation: true\n---\n\nx\n");
+  sh(repo, "add", ".");
+  sh(repo, "commit", "-q", "-m", "skills");
+  // ブランチにだけあるものは入れない
+  sh(repo, "checkout", "-q", "-b", "agent/x");
+  write(".claude/skills/evil/SKILL.md", "---\nname: evil\ndescription: x\n---\n\nx\n");
+  sh(repo, "add", ".");
+  sh(repo, "commit", "-q", "-m", "evil");
+  sh(repo, "checkout", "-q", "main");
+  // テンプレートの root も git にする（template の同期は HEAD を読む）
+  sh(root, "init", "-q", "-b", "main");
+
+  const logs: string[] = [];
+  const d = { db, cfg, root, log: (s: string) => logs.push(s) };
+  await syncSkillFiles(d);
+  const mine = async () => (await skillsFor(db, name, "web")).filter((s) => s.scope === `repo:${name}`);
+  assert.deepEqual((await mine()).map((s) => [s.name, s.source, s.status, s.body]), [["fmt", "repo", "active", "npm run fmt"]]);
+  await syncSkillFiles(d);   // 同じ中身なら入れ直さない
+  assert.equal(logs.filter((l) => l.includes("足した")).length, 1);
+
+  write(".claude/skills/fmt/SKILL.md", "---\nname: fmt\ndescription: 整形する\n---\n\nnpm run format\n");
+  sh(repo, "commit", "-q", "-am", "fmt");
+  await syncSkillFiles(d);
+  assert.deepEqual((await mine()).map((s) => s.body), ["npm run format"]);
+
+  sh(repo, "rm", "-q", "-r", ".claude/skills/fmt");
+  sh(repo, "commit", "-q", "-m", "rm");
+  await syncSkillFiles(d);
+  assert.deepEqual(await mine(), []);
+  await db.end();
+});
