@@ -10,7 +10,7 @@ disable-model-invocation: true
 ## 守ること
 - サーバーを借りる、払う、ssh の鍵を作る、サーバーに入るのは人がする
 - Claude の認証は、動かしている間サーバーのコンテナに渡る。サーバーを使う人を自分だけにしてもらう
-- 送るのはタスクのブランチの git の中身（bundle）とプロンプト、AGENTS.md、`.claude/` だけ。`allow_bundle_upload: true` は人が決める
+- 送るのはタスクのブランチの git の中身（bundle）とプロンプト、`.claude/` だけ。`allow_bundle_upload: true` は人が決める
 - `agentflow.yml` は人がコミットする
 
 ## 手順

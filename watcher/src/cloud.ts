@@ -126,7 +126,6 @@ export class CloudRunner implements Runner {
     writeFileSync(join(job.outDir, "prompt.md"), job.prompt);
     writeFileSync(join(stage, "out", "prompt.md"), job.prompt);
     writeJobFiles(join(stage, "out"), job.files);
-    cpSync(resolve(this.o.agentflowDir, "AGENTS.md"), join(stage, "agentflow", "AGENTS.md"));
     cpSync(resolve(this.o.agentflowDir, ".claude"), join(stage, "agentflow", ".claude"), { recursive: true });
     // 送るのはタスクのブランチの git の中身だけ
     const start = await headSha(job.worktree);

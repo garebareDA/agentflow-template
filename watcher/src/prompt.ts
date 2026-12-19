@@ -122,7 +122,7 @@ export function buildPrompt(p: PromptInput): string {
   const required = p.criteria.filter((c) => c.origin === "written" || c.approval === "approved");
   const pending = p.criteria.filter((c) => !(c.origin === "written" || c.approval === "approved"));
   const lines: string[] = [
-    `あなたは agentflow の ${p.role} です。/agentflow/AGENTS.md と /agentflow/.claude/agents/${p.role}.md の決まりに従ってください。`,
+    `あなたは agentflow の ${p.role} です。/agentflow/.claude/agent-rules.md と /agentflow/.claude/agents/${p.role}.md の決まりに従ってください。`,
     `タスク: ${p.task.id}「${p.task.title}」（リポジトリ: ${p.task.repo}、試行 ${p.task.attempts}）`,
     `作業ブランチ: ${p.branch}。マージはしない。守るパスと依存パッケージのファイルは変えない。`,
     "",

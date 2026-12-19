@@ -83,7 +83,7 @@ export interface DockerOptions {
   network: "limited" | "none";
   internalNetwork: string;   // limited のとき、外に出られない docker のネットワーク
   proxyUrl: string;          // limited のときの出口（許可した宛先だけ通す）
-  agentflowDir: string;      // テンプレートの AGENTS.md と .claude/ を読み取り専用で渡す
+  agentflowDir: string;      // テンプレートの .claude/（agent-rules.md、agents/、settings.json）を読み取り専用で渡す
   memory: string;
   cpus: string;
   heartbeatMs: number;
@@ -118,7 +118,6 @@ export function dockerArgs(job: Job, o: DockerOptions, name: string, env = proce
     "-v", `${join(job.gitCommonDir, "config")}:${join(job.gitCommonDir, "config")}:ro`,
     "-v", `${join(job.gitCommonDir, "hooks")}:${join(job.gitCommonDir, "hooks")}:ro`,
     "-v", `${job.outDir}:/out:rw`,
-    "-v", `${resolve(o.agentflowDir, "AGENTS.md")}:/agentflow/AGENTS.md:ro`,
     "-v", `${resolve(o.agentflowDir, ".claude")}:/agentflow/.claude:ro`,
     "-w", job.worktree,
   ];

@@ -59,7 +59,8 @@ test("docker の引数に秘密の値を出さない", () => {
   assert.ok(args.includes("CLAUDE_CODE_OAUTH_TOKEN"));
   assert.ok(joined.includes("--network agentflow-agents"));
   assert.ok(joined.includes("--cap-drop ALL"));
-  assert.ok(joined.includes("/tpl/AGENTS.md:/agentflow/AGENTS.md:ro"));
+  assert.ok(joined.includes("/tpl/.claude:/agentflow/.claude:ro"));   // agent-rules.md はこの中
+  assert.ok(!joined.includes("AGENTS.md"));                          // テンプレートの AGENTS.md（人と AI の決まり）は渡さない
 });
 
 test("元の .git の config と hooks は読み取り専用で渡す", () => {

@@ -150,13 +150,14 @@ create table memory_reads (task_id text, memory_id text, agent text, at timestam
 
 ```text
 .
-├── AGENTS.md                 # 全エージェント共通のルール
+├── AGENTS.md                 # このテンプレートを直す人と AI の決まり
 ├── agentflow.yml             # リポジトリ、トリガー、取得、受け入れ条件、QA、レビュー、メモリ、ゲートの設定
 ├── repositories/             # プロダクトの git リポジトリを置く（.gitignore 済み）
 │   ├── my-web/               # 例: Web アプリ。それぞれ独立したリポジトリ
 │   └── my-game/              # 例: Unity のゲーム
 ├── watcher/                  # agentflow watch。トリガーを拾い、エージェントを起動する
 ├── .claude/
+│   ├── agent-rules.md        # 全エージェント共通のルール（コンテナに渡す）
 │   ├── agents/               # planner / builder / reviewer / qa / release の定義
 │   ├── skills/               # タスク分解、PR 作成、リリースノートの手順
 │   └── settings.json         # 許可するツールと禁止するツール

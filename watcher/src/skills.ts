@@ -2,7 +2,7 @@
 //   - タスクの範囲（global、repo:<名前>、stack:<名前>）に合う active なものを /out/skill--<名前>.md に置く
 //     （人が足したもの、承認した提案、main の .claude/skills/ から自動で入れたもの。skill-sync.ts）
 //   - run-agent.sh がコンテナの ~/.claude/skills/<名前>/SKILL.md に写し、Claude Code のスキルとして読まれる
-//   - プロンプトには一覧を足す。合うものは必ず使う（AGENTS.md「リポジトリのルールとスキル」）
+//   - プロンプトには一覧を足す。合うものは必ず使う（.claude/agent-rules.md「リポジトリのルールとスキル」）
 import type pg from "pg";
 import type { AgentflowConfig } from "../../taskdb/src/config.js";
 import { skillMarkdown, skillsFor, type Skill } from "../../taskdb/src/skills.js";

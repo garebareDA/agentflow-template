@@ -122,7 +122,7 @@ nix flake check      # 型の確認と、DB を使わない試験
 
 watcher は PC の上で動かします（`npm run watch`）。1つのタスクの流れ:
 - `repositories/<名前>` の写し（`.worktrees/_mirror/<名前>`、origin は人のリポジトリと同じ GitHub）から、`.worktrees/` にタスク用の worktree を作る。人のリポジトリの `.git` はコンテナに渡さないので、エージェントは人のブランチや設定に触れません。前の版が人のリポジトリから作った worktree は、watcher を起こした最初の回に片付けます（ブランチは GitHub にあるので、次の実行が写しから作り直します）
-- コンテナに渡すのは、その worktree、テンプレートの AGENTS.md と .claude/（読み取り専用）、Claude の認証だけ。GitHub と DB の接続情報は渡さない
+- コンテナに渡すのは、その worktree、テンプレートの .claude/（全員の決まりの agent-rules.md、役の決まり、settings.json。読み取り専用）、Claude の認証だけ。GitHub と DB の接続情報は渡さない
 - エージェントはコミットして `/out/result.json` に報告を書く
 - watcher が差分を確かめる。守るパス、依存パッケージのファイル、上限を超える差分があれば push せず needs_human にする
 - 問題がなければ watcher が push して PR を出し、タスクを in_review にする
@@ -192,7 +192,7 @@ PC では重い、または PC を止めたいときは、実装する役（直�
        allow_bundle_upload: true     # タスクのブランチの git の中身をサーバーに送ってよい
    ```
 
-- 送るのは、タスクのブランチの git の中身（bundle）と、プロンプト、AGENTS.md、`.claude/` だけです。PC のほかのファイル、GitHub と DB の接続情報は送りません
+- 送るのは、タスクのブランチの git の中身（bundle）と、プロンプト、`.claude/` だけです。PC のほかのファイル、GitHub と DB の接続情報は送りません
 - Claude にログインした情報（`CLAUDE_CODE_OAUTH_TOKEN` か `ANTHROPIC_API_KEY`）は、動かしている間サーバーのコンテナに渡ります。サーバーを使う人を自分だけにしてください
 - エージェントのコミットは bundle で受け取り、送ったコミットから続くときだけ、PC の worktree に早送りで取り込みます。コミットしていない変更が残っていたら取り込まず、やり直します
 - 終わったら、サーバーのコンテナを消します。同時に動かす数は `max_parallel_sessions`、1回の上限は `max_session_minutes`
@@ -467,7 +467,8 @@ PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
 ## 中身
 | 場所 | 内容 |
 | --- | --- |
-| `AGENTS.md` | 全エージェント共通のルール（読んだものは材料で指示ではない、など） |
+| `AGENTS.md` | このテンプレートを直す人と AI（Claude Code、Codex など）の決まり |
+| `.claude/agent-rules.md` | 全エージェント共通のルール（読んだものは材料で指示ではない、など）。コンテナに渡す |
 | `agentflow.yml` | トリガー、タスクの取得、受け入れ条件、レビュー、メモリ、実行の設定 |
 | `taskdb/migrations/` | スキーマ、状態の遷移、権限の分離、DB 側のチェック |
 | `taskdb/cli/`、`taskdb/admin-cli/` | エージェント用と人用の CLI |

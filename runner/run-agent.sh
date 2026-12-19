@@ -2,7 +2,7 @@
 # コンテナの中で Claude Code を1回動かす。
 # - プロンプトは /out/prompt.md、報告は /out/result.json
 # - コンテナは GitHub と DB の接続情報を持たない。push と PR は watcher がする
-# - 権限の確認は省くが、AGENTS.md の禁止と .claude/settings.json の deny は効かせる。
+# - 権限の確認は省くが、.claude/agent-rules.md の禁止と .claude/settings.json の deny は効かせる。
 #   コンテナの外に出られない、push できない、が本当の囲い
 # - AGENTFLOW_BUNDLE=1（cloud のランナー）のときは、/in/repo.bundle から作業場所を作り、
 #   新しいコミットを /out/result.bundle に書いて返す。コミットしていない変更があれば /out/dirty を置く
@@ -33,7 +33,7 @@ run_claude() {
     --output-format json \
     --permission-mode bypassPermissions \
     --settings "$AF/.claude/settings.json" \
-    --append-system-prompt "$(cat "$AF/AGENTS.md")"
+    --append-system-prompt "$(cat "$AF/.claude/agent-rules.md")"
 }
 
 if [ "${AGENTFLOW_BUNDLE:-}" != "1" ]; then
