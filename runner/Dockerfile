@@ -6,7 +6,10 @@ RUN test -n "$CLAUDE_CODE_VERSION" || (echo "--build-arg CLAUDE_CODE_VERSION=<�
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates ripgrep jq \
  && rm -rf /var/lib/apt/lists/* \
  && npm install -g --ignore-scripts "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" \
+ && claude --version \
  && npm cache clean --force
+# 新しい版は install スクリプトで本体を取ってくる。スクリプトは止めたまま、このパッケージの1つだけを動かす
 COPY run-agent.sh /usr/local/bin/run-agent
 RUN chmod 755 /usr/local/bin/run-agent
 ENTRYPOINT ["/usr/local/bin/run-agent"]
