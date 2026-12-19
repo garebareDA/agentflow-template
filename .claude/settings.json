@@ -19,6 +19,8 @@
       "Read(.env)",
       "Read(.env.*)",
       "Edit(AGENTS.md)",
+      "Edit(**/CLAUDE.md)",
+      "Edit(CLAUDE.md)",
       "Edit(agentflow.yml)",
       "Edit(.claude/**)",
       "Edit(.github/workflows/**)",

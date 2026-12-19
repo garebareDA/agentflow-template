@@ -18,6 +18,15 @@ git config --global commit.gpgsign false
 model_args=()
 if [ -n "${AGENTFLOW_MODEL:-}" ]; then model_args=(--model "$AGENTFLOW_MODEL"); fi
 
+# 人が承認したスキル（watcher が /out/skill--<名前>.md に置く）を、Claude Code のスキルとして置く
+for f in "$OUT"/skill--*.md; do
+  [ -e "$f" ] || continue
+  n=$(basename "$f" .md)
+  n=${n#skill--}
+  mkdir -p "$HOME/.claude/skills/$n"
+  cp "$f" "$HOME/.claude/skills/$n/SKILL.md"
+done
+
 run_claude() {
   claude -p "$(cat "$OUT/prompt.md")" \
     "${model_args[@]}" \

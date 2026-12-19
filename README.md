@@ -331,12 +331,41 @@ npm run af-admin -- approve --request 12 --by <自分>
 ## 受け入れテストを先に書く（テストを書く役）
 条件の頭に `[test]` か `test:` を付けると（Issue の `- [ ] [test] 2 + 3 = 5 を返す` など）、その条件は受け入れテストになります。`[manual]` か `manual:` なら人が確かめる条件です。`acceptance.test_writer` が true（既定）なら、ビルダーより先にテストを書く役が動きます。
 
-1. テストを書く役が `agentflow/tests/<タスク>` ブランチを作り、`tests/acceptance/` にだけテストを書く。今の main で失敗することも確かめる
-2. watcher がブランチを人のリポジトリ（GitHub なら origin）に置き、「どの条件を、何で確かめるか」の一覧を承認待ち（acceptance_tests）に載せる。タスクは needs_human になる。`tests/acceptance/` の外を変えていたら置かない
+1. テストを書く役が、リポジトリのルール（main の版の CLAUDE.md、AGENTS.md、.claude/、CONTRIBUTING.md、docs/ の規約）を読んで置き場所を決め、テストを書く。今の main で失敗することも確かめる
+   - **書く場所が決まっていれば**、`agentflow/tests/<タスク>` ブランチを作ってそこに書き、コミットする。根拠のファイルを結果に書く（書かなければ人に渡す）
+   - **決まっていなければ**、リポジトリの外に置く。作業場所の `.agentflow/acceptance/`（git に入らない）に書き、watcher がテンプレートの `.acceptance/<タスク>/` に移す。書く役、QA、proof の確認の前に、watcher がそこから作業場所に写す。タスクが **released** になったら watcher が消す
+2. watcher が、リポジトリの中に書いたものはブランチを人のリポジトリ（GitHub なら origin）に置き、「どの条件を、何で、どこに置いて確かめるか」の一覧を承認待ち（acceptance_tests）に載せる。タスクは needs_human になる。テストの外を変えていたら置かない
 3. 人が一覧とテストを見て、よければ `npm run af-admin -- tests approve --task <id> --by <自分>` で固定する。ハッシュが記録され、ready に戻る
-4. ビルダーはテストのブランチから始める（PR の向き先は main のまま）。テストを変えると QA で落ちる
+4. リポジトリの中に書いたときは、ビルダーはテストのブランチから始める（PR の向き先は main のまま）。外に置いたときは main から始める。テストを変えると QA で落ちる
 
 テストを書く役は1つのタスクで1回だけ動きます。テストが違うときは、自分で直して `tests lock` で固定するか、条件を直してください。
+
+## Lean で証明する条件（proof）
+条件の頭に `[proof]` か `proof:` を付けると、その条件は Lean 4 の証明になります（例: `[proof] mul は可換である`）。Lean で書いたリポジトリ（`lakefile` と `lean-toolchain` があるもの）で使います。Mathlib は入れていません。
+
+1. テストを書く役が、`<名前>.lean` に仕様を書く（置き場所は上の受け入れテストと同じ決め方）。リポジトリのライブラリを import し、`theorem acceptance_<番号> : <命題> := <書く役が証明する定理>` と、最後の行に `#print axioms acceptance_<番号>` を置く。今の main ではコンパイルできないことを確かめる
+2. 人が `[test]` と同じように一覧と仕様を見て `tests approve` で固定する。**命題が条件のとおりか（弱められていないか）を見るのは人の仕事です**
+3. 書く役が、リポジトリの Lean のコードに証明を書く
+4. レビューの後、**QA のエージェントより前に watcher が確かめる**。ネットワークなしのコンテナで `proof.build`（既定 `lake build`）と `lake env lean <仕様>` を動かし、
+   - コンパイルが通る
+   - `#print axioms` に出る axiom が `proof.allowed_axioms`（既定 `propext`、`Classical.choice`、`Quot.sound`）に収まる。sorry は `sorryAx` として出るので通らない
+   - 差分の `.lean` に、確かめ方を崩せる書き方（`axiom`、`implemented_by`、`extern`、`unsafe`、`elab`、`macro`/`syntax`/`notation` の追加、`native_decide`、`sorry`）を足していない
+
+   を満たせば、その条件を通します。通らなければ指摘にして書く役に戻します。QA のエージェントは proof の条件を見ません
+
+使うには、エージェントの image に Lean を入れます。`.env` の `LEAN_TOOLCHAIN` にリポジトリの `lean-toolchain` と同じ版（例: `leanprover/lean4:v4.15.0`）を書き、`docker rmi agentflow-agent:latest` してから `npm run local:up` で作り直してください。コンテナはネットワークに出られないので、版は image に固定されます。リポジトリの依存（`lake-manifest.json` の packages）は、今は扱えません。
+
+## エージェントが使うスキル（DB の skills）
+エージェントに使わせたいスキル（Claude Code の `SKILL.md`）は DB に入れます。watcher はタスクの範囲（`global`、`repo:<名前>`、`stack:<名前>`）に合う active なスキルを、コンテナの `~/.claude/skills/<名前>/SKILL.md` に置き、プロンプトに一覧を足します。同じ名前なら repo、stack、global の順に近いものを使います。エージェントは「合うスキルは必ず使う」（AGENTS.md）ので、結果の summary に使ったスキルの名前が残ります。リポジトリの `.claude/skills/` にあるスキルも、今までどおり使われます。
+
+```bash
+npm run af-admin -- skill add --file path/to/SKILL.md --scope repo:hello --by <自分>   # 足すと active
+npm run af-admin -- skill list            # --all で proposed と retired も
+npm run af-admin -- skill show --id <id>
+npm run af-admin -- skill retire --id <id> --by <自分>
+```
+
+スキルの本文はそのままエージェントへの指示になるので、**active にするのは人だけ**です（DB の決まりで、エージェントのロールは proposed でしか入れられず、global は足せません）。エージェントは、繰り返し使える手順を見つけると結果に `skills` を書いて提案でき、watcher が proposed で入れて承認待ち（skill）に載せます。`skill show` で中身を見て、`approve --request <id>` で active に、`reject` で retired にします。
 
 ## リリースする（人だけ）
 `release.yml` は手動実行だけで、実行の前に人の承認を確かめます。承認は、人だけが持つ鍵で「このリポジトリの、このコミットを、このタスクとして出してよい」に署名したものです。エージェントには鍵を渡さないので、エージェントが release.yml を動かしても止まります。

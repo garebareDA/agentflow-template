@@ -4,7 +4,7 @@
 export interface PromptInput {
   role: "planner" | "builder" | "reviewer" | "qa" | "test-writer";
   task: { id: string; title: string; repo: string; attempts: number };
-  criteria: Array<{ idx: number; kind: string; body: string; origin: string; approval: string }>;
+  criteria: Array<{ idx: number; kind: string; body: string; origin: string; approval: string; test_path?: string | null }>;
   memories: Array<{ id: string; kind: string; body: string; scope?: string }>;
   // メモリの本文をすべて置いたファイル。あれば memories は一覧として1行ずつ見せ、どれを読むかはエージェントが選ぶ
   memoryFile?: { path: string; total: number };
@@ -24,6 +24,8 @@ const PROPOSALS = [
   '  "memories": [{"kind": "decision" | "convention" | "lesson" | "fact", "scope": "task" | "repo" | "stack", "body": "1つの学び"}]',
   "- このタスクの外で、別にやるべき作業を見つけたら、結果に tasks を足してよい（5件まで。人が承認してから取りかかる）:",
   '  "tasks": [{"title": "やること", "criteria": ["受け入れ条件"], "why": "なぜ要るか"}]',
+  "- 次のタスクでも繰り返し使える手順を見つけたら、結果に skills を足してよい（3件まで。人が承認するまで使われない）:",
+  '  "skills": [{"name": "英小文字と - の名前", "description": "いつ使うか", "scope": "repo" | "stack", "body": "SKILL.md の本文"}]',
 ];
 
 const REPORT: Record<PromptInput["role"], string[]> = {
@@ -58,11 +60,38 @@ const REPORT: Record<PromptInput["role"], string[]> = {
   ],
   "test-writer": [
     "テストの書き方:",
-    "- [test] の条件それぞれに、tests/acceptance/ の下にテストを書いてコミットする。実装は書かない。ほかのパスは変えない。",
+    "- 置き場所: 先にリポジトリのルール（main の版の CLAUDE.md、AGENTS.md、.claude/、CONTRIBUTING.md、docs/ の規約）を読み、",
+    "  受け入れテストや Lean の仕様を書く場所が決まっていれば、そこに書いてコミットし、tests の rule に根拠のファイルを書く。",
+    "  決まっていなければ .agentflow/acceptance/ の下に書き、コミットしない（git に入らない場所。watcher がリポジトリの外に移し、",
+    "  released になったら消す）。テストからリポジトリのコードは、リポジトリの根からの相対パスで読む。",
+    "- [test] の条件それぞれに、テストを1つ書く。実装は書かない。テストの外のパスは変えない。",
     "- 書いたテストを、このブランチ（今の main と同じ中身）で動かし、失敗することを確かめる。常に通るテストは書き直す。",
     "- 人は「何を確かめるか」の一覧を見て承認するので、checks にはテストが確かめることを、条件と比べられるように書く。",
+    "- [proof] の条件には、テストの代わりに Lean の仕様を <名前>.lean に書く（置き場所は上と同じ）。リポジトリのライブラリを import し、",
+    "  `theorem acceptance_<番号> : <条件を表す命題> := <書く役が証明する定理の名前>` と書き、最後の行に `#print axioms acceptance_<番号>` を置く。",
+    "  sorry、admit、axiom は書かない。命題は条件の文から読み取れるとおりに、弱めずに書く。checks には命題を日本語で書き直したものを書く。",
+    "  `lake build` と `lake env lean <仕様>` で、今の main ではコンパイルできない（証明がまだない）ことを確かめる。",
     "- 終わったら /out/result.json に次の形で書く:",
-    '  {"status": "done" | "needs_human", "summary": "何を書いたか", "question": "needs_human のとき", "tests": [{"idx": 条件の番号, "path": "tests/acceptance/…", "checks": "何を確かめるか", "failed_on_main": true, "output": "失敗したときの出力の要約"}]}',
+    '  {"status": "done" | "needs_human", "summary": "何を書いたか", "question": "needs_human のとき", "tests": [{"idx": 条件の番号, "path": ".agentflow/acceptance/… かリポジトリの中のパス", "rule": "リポジトリの中に書いたときの根拠のファイル", "checks": "何を確かめるか", "failed_on_main": true, "output": "失敗したときの出力の要約"}]}',
+  ],
+};
+
+// [proof] の条件があるときに足す、役ごとの決まり（proof.ts）
+const PROOF: Partial<Record<PromptInput["role"], string[]>> = {
+  builder: [
+    "[proof] の条件:",
+    "- 固定した仕様（「固定した受け入れテスト」のファイル）が求める定理の証明を、リポジトリの Lean のコードに書く。仕様は変えない。",
+    "- sorry、admit、axiom、native_decide、unsafe、implemented_by、extern、macro や elab の追加は使わない（watcher が見つけたら通さない）。",
+    "- 終える前に `lake build` と `lake env lean <仕様>` を動かし、エラーがなく、`#print axioms` に sorryAx がないことを確かめる。",
+  ],
+  reviewer: [
+    "[proof] の条件:",
+    "- 証明が通るかは QA の前に watcher がコンパイルして確かめる。レビューでは、証明のために実装の意味を変えていないか、",
+    "  仕様が使う定義をすり替えて命題を弱めていないかを見る。",
+  ],
+  qa: [
+    "[proof] の条件:",
+    "- watcher がコンパイルと axiom を確かめて通した。確かめ直さず、結果の passed と failed にも入れない。",
   ],
 };
 
@@ -103,6 +132,13 @@ export function buildPrompt(p: PromptInput): string {
   if (pending.length > 0) {
     lines.push("", "承認待ちの条件（必須ではない）:", ...pending.map((c) => `- [${c.kind}] #${c.idx} ${c.body}`));
   }
+  const fixed = required.filter((c) => c.test_path);
+  if (fixed.length > 0 && p.role !== "test-writer" && p.role !== "planner") {
+    lines.push("", "固定した受け入れテスト（変えない。.agentflow/acceptance/ の下はリポジトリの外のもので、git に入れない）:",
+      ...fixed.map((c) => `- #${c.idx} → ${c.test_path}`));
+  }
+  const proofs = required.filter((c) => c.kind === "proof");
+  if (proofs.length > 0 && PROOF[p.role]) lines.push("", ...PROOF[p.role]!);
   if (p.reviewItems && p.reviewItems.length > 0) {
     lines.push("", quote("直す指摘", p.reviewItems.map((r) => `(${r.id}, ${r.source}) ${r.body}`).join("\n")));
   }

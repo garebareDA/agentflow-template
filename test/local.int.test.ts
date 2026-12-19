@@ -293,3 +293,115 @@ test("cloud を選んだリポジトリは、cloud のランナーで実装す�
   assert.equal(held.status, "needs_human");
   await db.end();
 });
+
+/** proof の確認の代わり: lake build は通し、仕様のコンパイルは axioms の出力を返す。 */
+class FakeLean implements CiRunner {
+  jobs: CiJob[] = [];
+  axioms = "propext, sorryAx";
+  async step(job: CiJob): Promise<CiStepResult> {
+    this.jobs.push(job);
+    if (job.command === "lake build") return { exitCode: 0, timedOut: false, stopped: false, log: "Build completed successfully." };
+    return { exitCode: 0, timedOut: false, stopped: false, log: `'acceptance_0' depends on axioms: [${this.axioms}]` };
+  }
+}
+
+test("手元だけ: [proof] の条件は QA の前に watcher が確かめ、sorry が残れば書く役に戻す", { skip: !url || !process.env.TEST_HUMAN_DATABASE_URL }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const human = new pg.Pool({ connectionString: process.env.TEST_HUMAN_DATABASE_URL });
+  const { root, human: repo, cfg } = setup();
+  const spec = "import Hello\ntheorem acceptance_0 : ∀ a b : Nat, Hello.mul a b = Hello.mul b a := Hello.mul_comm\n#print axioms acceptance_0\n";
+  mkdirSync(join(repo, "tests", "acceptance"), { recursive: true });
+  writeFileSync(join(repo, "tests", "acceptance", "Mul.lean"), spec);
+  sh(repo, "add", ".");
+  sh(repo, "commit", "-q", "-m", "仕様");
+  const lean = new FakeLean();
+  const base = { db, cfg, root, log: () => {}, github: null, ci: lean };
+
+  const t0 = await createTask(db, { title: "mul は可換", repo: "hello", criteria: [{ kind: "proof", body: "[proof] mul は可換" }] }, "test", 3);
+  const { createHash } = await import("node:crypto");
+  await human.query("update acceptance_criteria set test_path = $2, file_hash = $3 where task_id = $1 and idx = 0",
+    [t0.id, "tests/acceptance/Mul.lean", createHash("sha256").update(spec).digest("hex")]);
+  const v = (await transition(db, t0.id, t0.version, "ready", "test")).version;
+  await transition(db, t0.id, v, "in_progress", "test", "claim", { assignee: "builder", assignee_type: "agent" });
+
+  const proofBody = "theorem mul_comm (a b : Nat) : mul a b = mul b a := by\n  sorry\n";
+  await runBuilder({ ...base, runner: new WriteRunner({ "Hello.lean": `def mul (a b : Nat) := a * b\n${proofBody}` }) } as Deps, await row(db, t0.id));
+  const reviewer = new ReportRunner({ status: "done", summary: "", verdict: "approve", items: [] });
+  await runReview({ ...base, runner: reviewer } as Deps, await row(db, t0.id));
+  assert.equal((await row(db, t0.id)).status, "qa");
+
+  // 差分に sorry を足したので、コンパイルの前に指摘にする。QA のエージェントは動かない
+  const qa = new ReportRunner({ status: "done", summary: "", passed: [] });
+  await runQa({ ...base, runner: qa } as Deps, await row(db, t0.id));
+  assert.equal((await row(db, t0.id)).status, "in_progress");
+  assert.equal(qa.jobs.length, 0);
+  assert.equal(lean.jobs.length, 0);
+  let items = await db.query<{ body: string }>("select body from review_items where task_id = $1 and source = 'qa'", [t0.id]);
+  assert.match(items.rows.map((r) => r.body).join("\n"), /Hello\.lean: sorry か admit がある/);
+
+  // 書き方は通っても、axiom の出力に sorryAx があれば通さない
+  await db.query("update review_items set status = 'fixed' where task_id = $1", [t0.id]);
+  await db.query("update tasks set assignee = 'builder', assignee_type = 'agent' where id = $1", [t0.id]);
+  await runBuilder({ ...base, runner: new WriteRunner({ "Hello.lean": "def mul (a b : Nat) := a * b\ntheorem mul_comm (a b : Nat) : mul a b = mul b a := Nat.mul_comm a b\n" }) } as Deps, await row(db, t0.id));
+  await runReview({ ...base, runner: reviewer } as Deps, await row(db, t0.id));
+  await runQa({ ...base, runner: qa } as Deps, await row(db, t0.id));
+  assert.equal((await row(db, t0.id)).status, "in_progress");
+  assert.deepEqual(lean.jobs.map((j) => [j.command, j.network]), [["lake build", "none"], ["lake env lean 'tests/acceptance/Mul.lean'", "none"]]);
+  items = await db.query<{ body: string }>("select body from review_items where task_id = $1 and source = 'qa' and status = 'open'", [t0.id]);
+  assert.match(items.rows[0]!.body, /sorry が残っている/);
+
+  // 標準の axiom だけなら通し、QA のエージェントは proof を見ずに approved にする
+  lean.axioms = "propext";
+  await db.query("update review_items set status = 'fixed' where task_id = $1", [t0.id]);
+  await db.query("update tasks set assignee = 'builder', assignee_type = 'agent' where id = $1", [t0.id]);
+  await runBuilder({ ...base, runner: new WriteRunner({ "README.md": "mul\n" }) } as Deps, await row(db, t0.id));
+  await runReview({ ...base, runner: reviewer } as Deps, await row(db, t0.id));
+  await runQa({ ...base, runner: qa } as Deps, await row(db, t0.id));
+  assert.equal((await row(db, t0.id)).status, "approved");
+  assert.equal(qa.jobs.length, 1);
+  const c = (await db.query("select passed, checked_by from acceptance_criteria where task_id = $1 and idx = 0", [t0.id])).rows[0];
+  assert.deepEqual(c, { passed: true, checked_by: "proof" });
+  await db.end();
+  await human.end();
+});
+
+test("手元だけ: リポジトリの外に置いた Lean の仕様は、書く役と QA の前に worktree に写して確かめる", { skip: !url || !process.env.TEST_HUMAN_DATABASE_URL }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const human = new pg.Pool({ connectionString: process.env.TEST_HUMAN_DATABASE_URL });
+  const { root, human: repo, cfg } = setup();
+  const spec = "import Hello\ntheorem acceptance_0 : ∀ a b : Nat, Hello.mul a b = Hello.mul b a := Hello.mul_comm\n#print axioms acceptance_0\n";
+  const lean = new FakeLean();
+  lean.axioms = "propext";
+  const base = { db, cfg, root, log: () => {}, github: null, ci: lean };
+
+  const t0 = await createTask(db, { title: "外の仕様", repo: "hello", criteria: [{ kind: "proof", body: "[proof] mul は可換" }] }, "test", 3);
+  mkdirSync(join(root, ".acceptance", t0.id), { recursive: true });
+  writeFileSync(join(root, ".acceptance", t0.id, "Mul.lean"), spec);
+  const { createHash } = await import("node:crypto");
+  await human.query("update acceptance_criteria set test_path = $2, file_hash = $3 where task_id = $1 and idx = 0",
+    [t0.id, ".agentflow/acceptance/Mul.lean", createHash("sha256").update(spec).digest("hex")]);
+  const v = (await transition(db, t0.id, t0.version, "ready", "test")).version;
+  await transition(db, t0.id, v, "in_progress", "test", "claim", { assignee: "builder", assignee_type: "agent" });
+
+  // 書く役の worktree には仕様が写っていて、git には入らない
+  let seen = "";
+  const builder: Runner = {
+    async run(job: Job): Promise<RunResult> {
+      seen = readFileSync(join(job.worktree, ".agentflow", "acceptance", "Mul.lean"), "utf8");
+      return new WriteRunner({ "Hello.lean": "def mul (a b : Nat) := a * b\ntheorem mul_comm (a b : Nat) : mul a b = mul b a := Nat.mul_comm a b\n" }).run(job);
+    },
+  };
+  await runBuilder({ ...base, runner: builder } as Deps, await row(db, t0.id));
+  assert.equal(seen, spec);
+  const task = await row(db, t0.id);
+  assert.equal(task.status, "in_review");
+  assert.equal(sh(repo, "show", "--name-only", "--format=", task.branch!), "Hello.lean");
+
+  await runReview({ ...base, runner: new ReportRunner({ status: "done", summary: "", verdict: "approve", items: [] }) } as Deps, await row(db, t0.id));
+  await runQa({ ...base, runner: new ReportRunner({ status: "done", summary: "", passed: [] }) } as Deps, await row(db, t0.id));
+  assert.equal((await row(db, t0.id)).status, "approved");
+  assert.equal(lean.jobs[1]!.command, "lake env lean '.agentflow/acceptance/Mul.lean'");
+  assert.equal(readFileSync(join(lean.jobs[1]!.worktree, ".agentflow", "acceptance", "Mul.lean"), "utf8"), spec);
+  await db.end();
+  await human.end();
+});

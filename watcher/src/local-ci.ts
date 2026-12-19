@@ -93,9 +93,9 @@ export class DockerCi implements CiRunner {
   }
 }
 
+/** docker のランナーのときだけ作る。手元の CI と、proof の条件の確認（proof.ts）で使う。 */
 export function makeCi(cfg: AgentflowConfig): CiRunner | null {
   if (cfg.execution.local.runner !== "docker") return null;
-  if (!cfg.repositories.some((r) => r.ci)) return null;
   return new DockerCi(cfg.claim.heartbeat_minutes * 60_000);
 }
 

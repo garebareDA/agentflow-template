@@ -154,6 +154,13 @@ export interface AgentflowConfig {
   watcher: { poll_seconds: number; bot_logins: string[] };
   /** 受け入れ条件のないタスクを、プランナーが条件つきの小さなタスクに分ける（書かなければ動かない） */
   planner?: { enabled?: boolean };
+  /** proof の条件（Lean の証明）を QA の前に確かめるときの設定（書かなければ既定値） */
+  proof?: {
+    build?: string;             // 先に動かすコマンド（既定 lake build）
+    allowed_axioms?: string[];  // 証明に使ってよい axiom（既定は Lean の標準の3つ）
+    image?: string;             // 既定は execution.local.docker.image（Lean を入れて作ったもの）
+    timeout_minutes?: number;   // コマンド1つの上限（既定 20）
+  };
 }
 
 export class ConfigError extends Error {}
@@ -183,6 +190,21 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   if (c.planner !== undefined && c.planner !== null && (typeof c.planner !== "object" ||
       (c.planner.enabled !== undefined && typeof c.planner.enabled !== "boolean"))) {
     problems.push("planner.enabled は true か false");
+  }
+  if (c.proof !== undefined && c.proof !== null) {
+    const pf = c.proof as Record<string, unknown>;
+    if (typeof pf !== "object") problems.push("proof は build、allowed_axioms などを並べる");
+    else {
+      if (pf.build !== undefined && (typeof pf.build !== "string" || !pf.build.trim())) problems.push("proof.build はコマンドの文");
+      if (pf.allowed_axioms !== undefined && (!Array.isArray(pf.allowed_axioms) ||
+          !pf.allowed_axioms.every((x) => typeof x === "string" && /^[A-Za-z_][A-Za-z0-9_.']*$/.test(x)))) {
+        problems.push("proof.allowed_axioms は axiom の名前の一覧（例: [propext, Classical.choice, Quot.sound]）");
+      }
+      if (pf.allowed_axioms && (pf.allowed_axioms as string[]).includes("sorryAx")) problems.push("proof.allowed_axioms に sorryAx は入れられない");
+      if (pf.timeout_minutes !== undefined && (!Number.isInteger(pf.timeout_minutes) || (pf.timeout_minutes as number) < 1)) {
+        problems.push("proof.timeout_minutes は 1 以上の整数");
+      }
+    }
   }
   if (c.merge?.by !== "human") problems.push("merge.by は human しか受け付けない（エージェントはマージしない）");
   if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
@@ -409,6 +431,20 @@ export function dockerSettings(cfg: AgentflowConfig) {
 
 /** approved になるまで PR をドラフトにしておくか（書かなければ true）。 */
 export const draftUntilApproved = (c: AgentflowConfig): boolean => c.merge.draft_until_approved !== false;
+
+/** Lean の標準の axiom。sorry を使うと sorryAx が出るので通らない。 */
+export const LEAN_STANDARD_AXIOMS = ["propext", "Classical.choice", "Quot.sound"];
+
+/** proof の条件を確かめるときの設定。 */
+export function proofSettings(cfg: AgentflowConfig) {
+  const p = cfg.proof ?? {};
+  return {
+    build: p.build ?? "lake build",
+    allowedAxioms: p.allowed_axioms ?? LEAN_STANDARD_AXIOMS,
+    image: p.image ?? dockerSettings(cfg).image,
+    timeoutMinutes: p.timeout_minutes ?? 20,
+  };
+}
 
 /** テストを書く役を動かすか。書かなければ動かす。 */
 export function testWriterEnabled(c: AgentflowConfig): boolean {

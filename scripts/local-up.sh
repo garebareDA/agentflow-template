@@ -50,7 +50,8 @@ if docker image inspect agentflow-agent:latest >/dev/null 2>&1; then
 else
   [ -n "${CLAUDE_CODE_VERSION:-}" ] \
     || fail ".env に CLAUDE_CODE_VERSION（固定する Claude Code の版。例: npm view @anthropic-ai/claude-code version で見た値）を書く"
-  docker build --build-arg "CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION}" -t agentflow-agent:latest runner/
+  docker build --build-arg "CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION}" --build-arg "LEAN_TOOLCHAIN=${LEAN_TOOLCHAIN:-}" \
+    -t agentflow-agent:latest runner/
 fi
 
 say "watcher と CLI を作る"

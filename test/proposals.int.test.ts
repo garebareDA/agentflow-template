@@ -122,3 +122,49 @@ test("タスクの提案は深さの上限を守る", { skip: !url }, async () =
     await db.end();
   }
 });
+
+test("スキルの提案は proposed で入り、人が承認すると active になってタスクに渡る", { skip: !process.env.TEST_AGENT_DATABASE_URL || !process.env.TEST_HUMAN_DATABASE_URL }, async () => {
+  const pgm = (await import("pg")).default;
+  const { takeProposals: take } = await import("../watcher/src/proposals.js");
+  const { decideRequest } = await import("../taskdb/src/approvals.js");
+  const { skillsFor } = await import("../taskdb/src/skills.js");
+  const { validateConfig: vc } = await import("../taskdb/src/config.js");
+  const { createTask: ct } = await import("../taskdb/src/tasks.js");
+  const { parse: py } = await import("yaml");
+  const { readFileSync: rf } = await import("node:fs");
+  const agent = new pgm.Pool({ connectionString: process.env.TEST_AGENT_DATABASE_URL });
+  const human = new pgm.Pool({ connectionString: process.env.TEST_HUMAN_DATABASE_URL });
+  try {
+    const raw = py(rf("agentflow.yml", "utf8")) as Record<string, any>;
+    const repo = `sk${Date.now()}`;
+    raw.repositories = [{ name: repo, stack: "lean" }];
+    const cfg = vc(raw);
+    const task = await ct(agent, { title: "スキル", repo, criteria: [{ kind: "checklist", body: "動く" }] }, "test", 3);
+    const out = await take({ db: agent, cfg, log: () => {} }, task, "builder", {
+      status: "done", summary: "",
+      skills: [
+        { name: "lake-check", description: "Lean を確かめる", scope: "stack", body: "lake build する" },
+        { name: "Bad Name", description: "x", scope: "repo", body: "x" },
+      ],
+    });
+    assert.equal(out.skills.length, 1);
+    assert.match(out.refused.join(), /Bad Name/);
+    const own = async () => (await skillsFor(agent, repo, "lean")).filter((s) => s.scope !== "global");   // global は SQL の試験が入れている
+    assert.deepEqual(await own(), []);   // 承認前は渡らない
+
+    const req = (await agent.query("select id from approval_requests where kind = 'skill' and target = $1", [out.skills[0]])).rows[0];
+    const c = await human.connect();
+    try {
+      await c.query("begin");
+      await decideRequest(c, Number(req.id), "garebareDA", true);
+      await c.query("commit");
+    } finally {
+      c.release();
+    }
+    const got = await own();
+    assert.deepEqual(got.map((s) => [s.name, s.scope, s.status]), [["lake-check", "stack:lean", "active"]]);
+  } finally {
+    await agent.end();
+    await human.end();
+  }
+});

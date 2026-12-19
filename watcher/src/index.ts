@@ -25,6 +25,8 @@ import { ACTOR, runBuilder, workRepo, type Deps } from "./build.js";
 import { BrowserQa, browserQaSettings, browserTarget } from "./browser-qa.js";
 import { runPlanner } from "./plan.js";
 import { runTestWriter } from "./testwrite.js";
+import { sweepAcceptance } from "./acceptance.js";
+import { withSkills } from "./skills.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { LinearMcp, mcpSettings } from "./linear.js";
@@ -146,6 +148,7 @@ export async function tick(d: Deps): Promise<void> {
     const cleaned = await janitor(d);
     if (cleaned.length) log(`使い終わった worktree を片付けた: ${cleaned.length} 件`);
   }
+  await step(d, "リポジトリの外のテストの片付け", () => sweepAcceptance(d));
 
   const blocked = await claimBlocked(db, cfg);
   if (blocked) return log(`新しい claim を止めている: ${blocked}`);
@@ -168,8 +171,11 @@ export async function tick(d: Deps): Promise<void> {
     }
     let started = () => {};
     const startedP = new Promise<"started">((r) => { started = () => r("started"); });
-    const runner: Runner = { run: (job, still) => { started(); return d.runner.run(job, still); } };
-    const cloud: Runner | null = d.cloud ? { run: (job, still) => { started(); return d.cloud!.run(job, still); } } : null;
+    // どの役の実行にも、人が承認したスキルを足す（skills.ts）
+    const runner: Runner = { run: async (job, still) => { started(); return d.runner.run(await withSkills(d, task, job), still); } };
+    const cloud: Runner | null = d.cloud
+      ? { run: async (job, still) => { started(); return d.cloud!.run(await withSkills(d, task, job), still); } }
+      : null;
     const p = run({ ...d, runner, cloud }, task)
       .catch((e: unknown) => log(`${task.id}: ${e instanceof Error ? e.message : e}`))
       .then(() => "done" as const);

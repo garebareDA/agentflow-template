@@ -45,8 +45,11 @@ export interface AgentReport {
   tasks?: Array<{ title: string; criteria: string[]; why: string }>;
   memory_rejects?: string[];   // reviewer: このタスクで提案されたメモリのうち、入れないもの
   // test-writer: 書いた受け入れテスト。人が一覧を承認してから固定する
-  tests?: Array<{ idx: number; path: string; checks: string; failed_on_main: boolean; output: string }>;
+  // path が .agentflow/acceptance/ の下ならリポジトリの外に置く。リポジトリの中なら、根拠のルールのファイルを rule に書く
+  tests?: Array<{ idx: number; path: string; checks: string; failed_on_main: boolean; output: string; rule?: string }>;
   memories_read?: string[];    // 一覧から選んで読んだメモリの id
+  // 繰り返し使える手順の提案。人が承認するまで使われない（global は提案できない）
+  skills?: Array<{ name: string; description: string; scope: "repo" | "stack"; body: string }>;
 }
 
 const MEMORY_KINDS = ["decision", "convention", "lesson", "fact"];
@@ -191,7 +194,14 @@ export function readReport(outDir: string): AgentReport | null {
             .slice(0, 20).map((t) => ({
               idx: t.idx, path: cut(t.path, 300).trim(), checks: cut(t.checks, 1000),
               failed_on_main: t.failed_on_main === true, output: cut(t.output, 2000),
+              rule: typeof t.rule === "string" && t.rule.trim() ? cut(t.rule, 300).trim() : undefined,
             }))
+        : undefined,
+      skills: Array.isArray(r.skills)
+        ? r.skills
+            .filter((k) => typeof k?.name === "string" && typeof k.description === "string" && typeof k.body === "string" &&
+              (k.scope === "repo" || k.scope === "stack"))
+            .slice(0, 3).map((k) => ({ name: cut(k.name, 64).trim(), description: cut(k.description, 1024), scope: k.scope, body: cut(k.body, 20_000) }))
         : undefined,
       memories_read: Array.isArray(r.memories_read)
         ? r.memories_read.filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(x)).slice(0, 50)

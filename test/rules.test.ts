@@ -115,12 +115,12 @@ test("条件の文の頭で種類を決める", async () => {
 
 test("テストを書く役の結果を、条件と変わったファイルに照らす", async () => {
   const { checkTests } = await import("../watcher/src/testwrite.js");
-  const t = (idx: number, path: string) => ({ idx, path, checks: "", failed_on_main: true, output: "" });
+  const t = (idx: number, path: string) => ({ idx, path, checks: "", failed_on_main: true, output: "", rule: "CONTRIBUTING.md" });
   const ok = checkTests([t(0, "tests/acceptance/a.test.js")], [0], ["tests/acceptance/a.test.js"]);
   assert.equal(ok.problems.length, 0);
   const bad = checkTests([t(1, "tests/acceptance/b.js"), t(0, "tests/acceptance/../x.js")], [0, 2], ["tests/acceptance/b.js", "x.js"]);
-  assert.match(bad.problems.join("\n"), /外を変えた: x\.js/);
-  assert.match(bad.problems.join("\n"), /#1 は \[test\] の条件ではない/);
+  assert.match(bad.problems.join("\n"), /テストの外を変えた: x\.js/);
+  assert.match(bad.problems.join("\n"), /#1 は \[test\] か \[proof\] の条件ではない/);
   assert.match(bad.problems.join("\n"), /#0 のパス/);
-  assert.match(bad.problems.join("\n"), /テストのない \[test\] の条件: #0, #2/);
+  assert.match(bad.problems.join("\n"), /テストのない \[test\] か \[proof\] の条件: #0, #2/);
 });

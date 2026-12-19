@@ -46,7 +46,7 @@ export interface Task {
 }
 
 export interface Criterion {
-  kind: "checklist" | "test" | "manual";
+  kind: "checklist" | "test" | "manual" | "proof";
   body: string;
   origin?: "written" | "agent_added" | "rewrite";
 }
@@ -135,9 +135,9 @@ export async function logEvent(
  * ready のタスクを1つ取る。1文の条件付き更新で取り合いを防ぐ。
  * 順番は優先度、期限、作成順。依存先がすべて merged か released のものだけ。
  */
-/** まだテストを書く役が動いていない、固定されていない test の条件がある（必須の条件だけ数える）。 */
+/** まだテストを書く役が動いていない、固定されていない test か proof の条件がある（必須の条件だけ数える）。 */
 const NEEDS_TESTS = `exists (select 1 from acceptance_criteria c
-                             where c.task_id = t.id and c.kind = 'test' and c.file_hash is null
+                             where c.task_id = t.id and c.kind in ('test', 'proof') and c.file_hash is null
                                and (c.origin = 'written' or c.approval = 'approved'))
                    and not exists (select 1 from runs r where r.task_id = t.id and r.role = 'test-writer')`;
 
@@ -360,12 +360,13 @@ export async function listTasks(db: Q, status?: string): Promise<Task[]> {
 
 /**
  * 条件の文の頭で種類を決める。「[test]」か「test:」で始まれば受け入れテスト（テストを書く役が tests/acceptance/ に書く）、
+ * 「[proof]」か「proof:」なら Lean の証明（テストを書く役が定理の文を書き、書く役が証明する）、
  * 「[manual]」か「manual:」なら人が確かめる条件、ほかは checklist。文は原文のまま残す。
  */
-export function criterionKind(body: string): "checklist" | "test" | "manual" {
-  const m = /^\s*(?:\[(test|manual)\]|(test|manual)\s*[:：])/i.exec(body);
+export function criterionKind(body: string): "checklist" | "test" | "manual" | "proof" {
+  const m = /^\s*(?:\[(test|manual|proof)\]|(test|manual|proof)\s*[:：])/i.exec(body);
   const k = (m?.[1] ?? m?.[2])?.toLowerCase();
-  return k === "test" || k === "manual" ? k : "checklist";
+  return k === "test" || k === "manual" || k === "proof" ? k : "checklist";
 }
 
 export async function criteriaFor(db: Q, taskId: string) {

@@ -1,6 +1,7 @@
 // 承認待ち（approval_requests）を人が承認する、または断る。agentflow-admin の approve と reject から使う（30）。
 import type pg from "pg";
 import { approveMemory } from "./memory.js";
+import { approveSkill } from "./skills.js";
 import { logEvent, transition } from "./tasks.js";
 
 export async function decideRequest(c: pg.PoolClient, id: number, by: string, approve: boolean): Promise<void> {
@@ -19,6 +20,9 @@ export async function decideRequest(c: pg.PoolClient, id: number, by: string, ap
     if (req.kind === "memory" && req.target) {
       await c.query("update memories set status = 'retired' where id = $1 and status = 'proposed'", [req.target]);
     }
+    if (req.kind === "skill" && req.target) {
+      await c.query("update skills set status = 'retired' where id = $1 and status = 'proposed'", [req.target]);
+    }
     return;
   }
 
@@ -30,6 +34,8 @@ export async function decideRequest(c: pg.PoolClient, id: number, by: string, ap
   }
   // global のメモリと、外の文から出たメモリ（memory）は人が承認する（5、25）
   if ((req.kind === "global_memory" || req.kind === "memory") && req.target) await approveMemory(c, req.target, by);
+  // スキルは中身がそのままエージェントへの指示になるので、人だけが承認する
+  if (req.kind === "skill" && req.target) await approveSkill(c, req.target, by);
   if (req.kind === "agent_task" && req.target) {
     // エージェントが提案したタスク: 書いた条件を承認して ready にする
     await c.query("update acceptance_criteria set approval = 'approved' where task_id = $1 and origin = 'agent_added'", [req.target]);

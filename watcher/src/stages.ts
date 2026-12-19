@@ -15,6 +15,8 @@ import { browserTarget } from "./browser-qa.js";
 import { buildPrompt } from "./prompt.js";
 import { proposedMemories, settleMemories } from "./proposals.js";
 import { localCi } from "./local-ci.js";
+import { checkProofs } from "./proof.js";
+import { materializeOutside } from "./acceptance.js";
 import { ciState, qaDecision, reviewDecision } from "./rules.js";
 import type { AgentReport, Role } from "./runner.js";
 
@@ -90,6 +92,8 @@ async function prepare(d: Deps, task: Task, ctx: Ctx): Promise<{ path: string; h
   await git(wt.path, ["fetch", "--quiet", "origin", `+refs/heads/${task.branch}:refs/remotes/origin/${task.branch}`]);
   await git(wt.path, ["reset", "--quiet", "--hard", `origin/${task.branch}`]);
   await git(wt.path, ["clean", "-fdq"]);
+  // リポジトリの外に置いた受け入れテストは、毎回 .acceptance/<タスク>/ から写し直す（エージェントが変えたものは使わない）
+  materializeOutside(d.root, task.id, wt.path);
   return { path: wt.path, head: await git(wt.path, ["rev-parse", "HEAD"]) };
 }
 
@@ -246,6 +250,30 @@ export async function runQa(d: Deps, task: Task): Promise<void> {
     return backToFix(d, task, ctx.version, "受け入れテストが変えられていた");
   }
 
+  // proof の条件（Lean の証明）は、QA のエージェントより前に watcher がコンパイルして確かめる
+  const proof = await checkProofs(d, task, ctx.repo, wt.path, rows, async () => {
+    const v = await heartbeat(d.db, task.id, ctx.version, task.assignee ?? "", d.cfg.claim.lease_minutes);
+    if (v === null) return false;
+    ctx.version = v;
+    return true;
+  });
+  if (proof.state === "unavailable") {
+    await transition(d.db, task.id, ctx.version, "needs_human", ACTOR, proof.why);
+    return;
+  }
+  if (proof.state === "checked") {
+    for (const r of rows.filter((x) => x.kind === "proof")) {
+      const ok = proof.passed.includes(r.idx);
+      await d.db.query("update acceptance_criteria set passed = $3, checked_by = 'proof' where task_id = $1 and idx = $2",
+        [task.id, r.idx, ok]);
+      r.passed = ok;
+    }
+    if (proof.failures.length) {
+      await addItems(d, task, "qa", proof.failures.map((f) => f.reason));
+      return backToFix(d, task, ctx.version, `proof の確認で ${proof.failures.length} 件が通らなかった`);
+    }
+  }
+
   const criteria = await criteriaFor(d.db, task.id);
   const prompt = buildPrompt({ role: "qa", task, criteria, memories: [], branch: task.branch! });
   const { j, report } = await runAgent(d, task, ctx, "qa", prompt, wt.path);
@@ -267,7 +295,7 @@ export async function runQa(d: Deps, task: Task): Promise<void> {
   // Web アプリは、PC の Chrome でも画面を操作して確かめる（qa.mode: browser）
   const target = browserTarget(ctx.repo);
   if (target) {
-    const asked = criteria.filter((c) => c.kind !== "manual").map((c) => ({ idx: c.idx, body: c.body }));
+    const asked = criteria.filter((c) => c.kind !== "manual" && c.kind !== "proof").map((c) => ({ idx: c.idx, body: c.body }));
     if (!d.browserQa) {
       await transition(d.db, task.id, ctx.version, "needs_human", ACTOR, "Chrome の QA を動かせない（watcher に用意がない）");
       return;
@@ -306,7 +334,7 @@ export async function runQa(d: Deps, task: Task): Promise<void> {
   return approve(d, task, ctx);
 }
 
-/** QA の報告を条件に当てはめる。manual は QA が付けられないので飛ばす。 */
+/** QA の報告を条件に当てはめる。manual は QA が付けられず、proof は watcher が先に付けたので飛ばす。 */
 export function applyQaReport(
   rows: Array<{ idx: number; kind: string; passed: boolean | null }>, report: AgentReport,
 ): {
@@ -320,7 +348,7 @@ export function applyQaReport(
   const updates: Array<{ idx: number; passed: boolean }> = [];
   const items: string[] = [];
   const criteria = rows.map((r) => {
-    if (r.kind === "manual") return r;
+    if (r.kind === "manual" || r.kind === "proof") return r;
     if (failed.has(r.idx)) {
       updates.push({ idx: r.idx, passed: false });
       items.push(`受け入れ条件 #${r.idx} が通らない: ${failed.get(r.idx)}`);

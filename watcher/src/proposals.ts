@@ -2,9 +2,11 @@
 // コンテナは DB に触れないので、watcher が代わりに入れる。どれも proposed で入り、使われるのは承認の後。
 //   - メモリ: このタスクのレビュアーが通したら active にする。外の文を材料にしたタスクから出たもの（external）は人が承認する
 //   - タスク: 子タスクとして proposed で作り、人の承認待ち（agent_task）に載せる。承認すると ready になる
+//   - スキル: proposed で入れ、人の承認待ち（skill）に載せる。中身がそのまま指示になるので、承認は人だけ
 import type pg from "pg";
 import type { AgentflowConfig } from "../../taskdb/src/config.js";
 import { addMemory, approveMemory } from "../../taskdb/src/memory.js";
+import { addSkill } from "../../taskdb/src/skills.js";
 import { createTask, logEvent, type Task } from "../../taskdb/src/tasks.js";
 import type { AgentReport } from "./runner.js";
 
@@ -19,6 +21,7 @@ export interface ProposalDeps {
 export interface Taken {
   memories: string[];
   tasks: string[];
+  skills: string[];
   refused: string[];
 }
 
@@ -36,7 +39,7 @@ async function agentTasksLastHour(db: Q): Promise<number> {
 }
 
 export async function takeProposals(d: ProposalDeps, task: Task, role: string, report: AgentReport | null): Promise<Taken> {
-  const out: Taken = { memories: [], tasks: [], refused: [] };
+  const out: Taken = { memories: [], tasks: [], skills: [], refused: [] };
   if (!report) return out;
   const repo = d.cfg.repositories.find((r) => r.name === task.repo);
 
@@ -80,10 +83,25 @@ export async function takeProposals(d: ProposalDeps, task: Task, role: string, r
     }
   }
 
-  if (out.memories.length || out.tasks.length || out.refused.length) {
+  for (const k of report.skills ?? []) {
+    const scope = memoryScope(task, k.scope, repo?.stack);
+    if (!scope) { out.refused.push(`スキル ${k.name}（stack が設定にない）`); continue; }
+    try {
+      const s = await addSkill(d.db, { name: k.name, description: k.description, body: k.body, scope, createdBy: role, sourceTask: task.id });
+      await d.db.query(
+        "insert into approval_requests (task_id, kind, target, summary, requested_by) values ($1, 'skill', $2, $3, $4)",
+        [task.id, s.id, `スキル ${s.name}（${scope}）: ${s.description.slice(0, 300)}\n本文: agentflow-admin skill show --id ${s.id}`, role]);
+      out.skills.push(s.id);
+    } catch (e) {
+      out.refused.push(`スキル ${k.name}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  if (out.memories.length || out.tasks.length || out.skills.length || out.refused.length) {
     const note = [
       out.memories.length ? `メモリの提案 ${out.memories.length} 件` : "",
       out.tasks.length ? `タスクの提案 ${out.tasks.length} 件` : "",
+      out.skills.length ? `スキルの提案 ${out.skills.length} 件` : "",
       out.refused.length ? `断った提案 ${out.refused.length} 件` : "",
     ].filter(Boolean).join("、");
     await logEvent(d.db, task.id, role, null, null, note);

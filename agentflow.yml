@@ -34,7 +34,7 @@ claim:
 
 acceptance:
   required: true             # 受け入れ条件のないタスクは ready にしない
-  formats: [checklist, test, manual]  # manual は人が確かめて印を付ける
+  formats: [checklist, test, manual, proof]  # manual は人が確かめて印を付ける。proof は Lean の証明（README「Lean で証明する条件」）
   keep_original: true        # 書かれた条件は原文のまま残す
   vague_needs_human: true    # 書き直し案は人が承認するまで ready にしない
   agent_added_required: false  # エージェントが足した条件は承認まで必須にしない
@@ -50,6 +50,11 @@ review:
   separate_reviewer: true    # 書いた役は自分の PR を承認できない
   min_approvals: 1
   reviewer_model: ""         # 書く役と別のモデルにもできる
+
+proof:                       # [proof] の条件を QA の前に watcher が確かめる（README「Lean で証明する条件」）
+  build: lake build          # 先に動かすコマンド（ネットワークなし）
+  allowed_axioms: [propext, Classical.choice, Quot.sound]  # 証明に使ってよい axiom。sorryAx は入れられない
+  timeout_minutes: 20
 
 planner:                     # 受け入れ条件のないタスクを、プランナーが条件つきのタスクに分ける
   enabled: false             # true にすると、条件のない Issue やタスクを needs_human にせずプランナーに回す
@@ -75,7 +80,7 @@ merge:
   draft_until_approved: true # 改善ループが終わって approved になるまで PR はドラフト。approved でレビュー待ちにして人を呼ぶ
   audit_bot_merges: daily    # ボットによるマージがないか毎日確かめる（32）
 
-protected_paths: [.github/workflows/, .github/agentflow-release.pub, taskdb/migrations/, docs/product.md, AGENTS.md, agentflow.yml, .claude/, tests/acceptance/]
+protected_paths: [.github/workflows/, .github/agentflow-release.pub, taskdb/migrations/, docs/product.md, AGENTS.md, CLAUDE.md, agentflow.yml, .claude/, tests/acceptance/, .agentflow/]
 
 dependencies:                # 依存パッケージの追加と更新（28）
   require_human: true        # 人が承認するまで PR にしない

@@ -13,6 +13,7 @@ import {
   commitsAhead, commonDirOf, diffStat, ensureMirror, ensureWorktree, git, headSha, isDirty, listWorktreeDirs, parseRemote,
   pointsInto, pushBranch, pushLocal,
 } from "./git.js";
+import { materializeOutside } from "./acceptance.js";
 import type { GitHub } from "./github.js";
 import type { LinearSource } from "./linear.js";
 import type { CiRunner } from "./local-ci.js";
@@ -37,7 +38,7 @@ export interface Deps {
   root: string;               // テンプレートの場所（repositories/ と .worktrees/ の親）
   log: (s: string) => void;
   push?: typeof pushBranch;   // 試験で差し替える
-  ci?: CiRunner | null;       // 手元だけのときの CI（docker のランナーで、ci を書いたリポジトリがあるときだけ）
+  ci?: CiRunner | null;       // 手元だけのときの CI と proof の確認（docker のランナーのときだけ）
   cloud?: Runner | null;      // execution.cloud.provider を書いたときだけ（人が用意したサーバーの Docker）
 }
 
@@ -141,6 +142,8 @@ export async function runBuilder(d: Deps, task: Task): Promise<void> {
     diffBase = wt.baseSha;
     startHead = await headSha(wt.path);
     version = await setFields(db, task.id, version, { worktree: wt.path, branch, base_sha: baseSha });
+    // リポジトリの外に置いた受け入れテストは、.acceptance/<タスク>/ から worktree に写す（git には入れない）
+    materializeOutside(d.root, task.id, wt.path);
   }
 
   // メモリは、範囲に合うものを全部ファイルに置き、プロンプトには一覧だけを載せる。どれを読むかはエージェントが選ぶ

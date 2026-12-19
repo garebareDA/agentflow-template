@@ -6,12 +6,14 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { isOutsidePath, storePath } from "../src/acceptance-paths.js";
 import { loadConfig } from "../src/config.js";
 import { pool, withTx } from "../src/db.js";
 import { newId } from "../src/ids.js";
 import { decideRequest } from "../src/approvals.js";
 import { DEFAULT_KEY, PUBLIC_KEY_PATH, generateReleaseKey, publicKeyOf, signApproval } from "../src/release.js";
 import { logEvent } from "../src/tasks.js";
+import { addSkill, approveSkill, parseSkillMarkdown, skillMarkdown } from "../src/skills.js";
 import { lockTests } from "../src/testlock.js";
 import { args, need, print } from "../src/args.js";
 
@@ -25,12 +27,19 @@ const HELP = `agentflow-admin <command>
                                             manual の条件を人が確かめた結果を付ける。通らなければ直しに戻す
   review add --task <id> --by <名前> --body <指摘>
                                             人のレビューの指摘を足し、直しに戻す（手元だけで回すとき。GitHub では PR に書く）
+  skill add --file <SKILL.md> --scope global|repo:<名前>|stack:<名前> --by <GitHub ID> [--name <名前>] [--description <説明>]
+                                            スキルを足して active にする（name と description は SKILL.md の frontmatter からも読む）
+  skill list [--all]                        スキルの一覧（--all で proposed と retired も）
+  skill show --id <id>                      スキルの本文を見る（エージェントの提案を承認する前に）
+  skill retire --id <id> --by <GitHub ID>   スキルを使わないようにする
+                                            エージェントが提案したスキルは queue に載る。approve --request <id> で active になる
   task merged --task <id> --by <名前>       手元でスカッシュや cherry-pick でマージしたとき、merged と記録する
                                             （git merge なら watcher が自分で気づく）
   tests approve --task <id> --by <GitHub ID>
                                             テストを書く役が書いた受け入れテストを、一覧を見て承認し、固定する（ready に戻る）
-  tests lock --task <id> --idx <n> --repo-dir <パス> --by <GitHub ID>
-                                            受け入れテストのハッシュを固定する（実装前の main で失敗したものだけ、31）
+  tests lock --task <id> --idx <n> [--repo-dir <パス>] --by <GitHub ID>
+                                            受け入れテストのハッシュを固定する（実装前の main で失敗したものだけ、31）。
+                                            リポジトリの外のテストは .acceptance/<タスク>/ から読むので --repo-dir は要らない
   settings sync                             agentflow.yml を DB に同期する（人のコミットからだけ、10）
   release key [--key <パス>]                リリースの承認に使う鍵を作る（あれば公開鍵を出す）。公開鍵は各リポジトリの
                                             .github/agentflow-release.pub に置く
@@ -137,6 +146,8 @@ async function main(): Promise<void> {
       const fetched = new Set<string>();
       // テストのブランチは、手元だけなら repositories/<名前> に、GitHub なら origin にある
       const read = (branch: string, path: string): Buffer => {
+        // リポジトリの外に置いたテストは、テンプレートの .acceptance/<タスク>/ から読む
+        if (isOutsidePath(path)) return readFileSync(storePath(process.cwd(), task, path));
         const local = `refs/heads/${branch}`;
         const hasLocal = !repo.remote && execFileSync("git", ["-C", dir, "for-each-ref", local]).toString().trim() !== "";
         let ref = local;
@@ -161,13 +172,41 @@ async function main(): Promise<void> {
       if (cfg.acceptance.tests_must_fail_on_main && row.failed_on_main !== true) {
         throw new Error("実装前の main で失敗したことが記録されていない。常に通るテストは固定しない（31）");
       }
-      const hash = createHash("sha256").update(readFileSync(join(need(a, "repo-dir"), row.test_path))).digest("hex");
+      const file = isOutsidePath(row.test_path) ? storePath(process.cwd(), task, row.test_path) : join(need(a, "repo-dir"), row.test_path);
+      const hash = createHash("sha256").update(readFileSync(file)).digest("hex");
       await withTx(db, async (c) => {
         await c.query("update acceptance_criteria set file_hash = $3 where task_id = $1 and idx = $2", [task, idx, hash]);
         await c.query("insert into approvals (task_id, kind, target, approved_by) values ($1, 'acceptance_tests', $2, $3)",
           [task, String(idx), need(a, "by")]);
       });
       print({ locked: `${task}#${idx}`, sha256: hash });
+    } else if (group === "skill" && cmd === "add") {
+      const file = need(a, "file");
+      const parsed = parseSkillMarkdown(readFileSync(file, "utf8"));
+      const name = a.str("name") ?? parsed.name;
+      const description = a.str("description") ?? parsed.description;
+      if (!name || !description) throw new Error("--name と --description を付けるか、SKILL.md の frontmatter に name と description を書く");
+      const by = need(a, "by");
+      const s = await withTx(db, async (c) => {
+        const added = await addSkill(c, { name, description, body: parsed.body, scope: need(a, "scope"), createdBy: by });
+        const active = await approveSkill(c, added.id, by);
+        await c.query("insert into approvals (kind, target, approved_by) values ('skill', $1, $2)", [added.id, by]);
+        return active;
+      });
+      print({ id: s.id, name: s.name, scope: s.scope, status: s.status });
+    } else if (group === "skill" && cmd === "list") {
+      const r = await db.query(
+        `select id, name, scope, status, description, created_by, approved_by, updated_at from skills
+          ${a.flags.all ? "" : "where status = 'active'"} order by scope, name, updated_at desc`);
+      print(r.rows);
+    } else if (group === "skill" && cmd === "show") {
+      const r = await db.query("select * from skills where id = $1", [need(a, "id")]);
+      if (!r.rows[0]) throw new Error("そのスキルがない");
+      process.stdout.write(skillMarkdown(r.rows[0]));
+    } else if (group === "skill" && cmd === "retire") {
+      const r = await db.query("update skills set status = 'retired' where id = $1 and status <> 'retired' returning id", [need(a, "id")]);
+      if ((r.rowCount ?? 0) === 0) throw new Error("そのスキルがないか、もう retired");
+      print({ retired: need(a, "id"), by: need(a, "by") });
     } else if (group === "release" && cmd === "key") {
       const key = typeof a.flags.key === "string" ? a.flags.key : DEFAULT_KEY;
       const pub = existsSync(key) ? publicKeyOf(key) : generateReleaseKey(key);

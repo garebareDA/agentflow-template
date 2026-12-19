@@ -10,6 +10,8 @@ repositories/*
 node_modules/
 dist/
 .worktrees/
+# リポジトリの外に置いた受け入れテストと Lean の仕様（released になったら watcher が消す）
+.acceptance/
 *.log
 
 # Nix

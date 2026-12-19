@@ -27,4 +27,9 @@ select pg_temp.expect_error($$update acceptance_criteria set passed = true where
 update acceptance_criteria set passed = true, checked_by = 'qa' where task_id = 't_a' and idx = 0;
 insert into alerts (key, kind, body) values ('k1', 'bot_merge', 'x');
 select pg_temp.expect_error($$delete from alerts where key = 'k1'$$, 'エージェントが警告を消す');
+insert into skills (id, name, description, body, scope, created_by) values ('sk_1', 'lean-proof', 'Lean の証明', '手順', 'repo:web', 'builder');
+select pg_temp.expect_error($$insert into skills (id, name, description, body, scope, created_by, status) values ('sk_2', 'x', 'x', 'x', 'repo:web', 'builder', 'active')$$, 'エージェントがスキルを active で入れる');
+select pg_temp.expect_error($$insert into skills (id, name, description, body, scope, created_by) values ('sk_3', 'x', 'x', 'x', 'global', 'builder')$$, 'エージェントが global のスキルを足す');
+select pg_temp.expect_error($$update skills set status = 'active' where id = 'sk_1'$$, 'エージェントがスキルを active にする');
+select pg_temp.expect_error($$insert into skills (id, name, description, body, scope, created_by) values ('sk_4', 'Bad Name', 'x', 'x', 'repo:web', 'builder')$$, 'スキルの名前が不正');
 select 'agent checks passed' as result;

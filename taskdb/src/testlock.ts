@@ -24,7 +24,7 @@ export async function lockTests(
 
   const rows = (await c.query<{ idx: number; test_path: string | null; failed_on_main: boolean | null }>(
     `select idx, test_path, failed_on_main from acceptance_criteria
-      where task_id = $1 and kind = 'test' and (origin = 'written' or approval = 'approved') order by idx`, [taskId])).rows;
+      where task_id = $1 and kind in ('test', 'proof') and (origin = 'written' or approval = 'approved') order by idx`, [taskId])).rows;
   const missing = rows.filter((r) => !r.test_path).map((r) => `#${r.idx}`);
   if (missing.length) throw new Error(`テストのない条件がある: ${missing.join(", ")}`);
   if (mustFail) {
