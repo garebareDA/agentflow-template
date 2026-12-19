@@ -2,6 +2,9 @@
 repositories/*
 !repositories/.gitkeep
 
+# この PC だけの設定（agentflow.yml に重ねて読む）
+agentflow.local.yml
+
 # 秘密は入れない
 .env
 .env.*

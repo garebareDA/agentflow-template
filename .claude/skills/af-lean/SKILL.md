@@ -11,7 +11,7 @@ disable-model-invocation: true
 - 仕様（定理の文）の承認は人がする。命題が条件の文のとおりで、弱められていないかを人に見てもらう。代わりに `tests approve` を打たない
 - Mathlib は使わない前提（コンテナはネットワークに出られず、Mathlib のキャッシュは数 GB）。依存のある Lean のリポジトリはまだ扱えない
 - image の作り直しは大きなダウンロードになる（Lean の本体で数百 MB から 1 GB 余り）。テザリングなど通信量を気にする場所なら先に聞く
-- `agentflow.yml` は人がコミットする
+- `proof:` は共有の `agentflow.yml` にあり、人がコミットする。リポジトリを足すのは `agentflow.local.yml`
 
 ## 手順
 1. **Lean のリポジトリ**

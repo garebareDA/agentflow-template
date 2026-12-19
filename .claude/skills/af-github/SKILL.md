@@ -10,7 +10,8 @@ disable-model-invocation: true
 ## 守ること
 - GitHub のリポジトリを作る、GitHub App やトークンを作る、`.env` に書く、のは人がする。`.env` は読まない、表示しない。値をチャットに貼ってもらわない
 - トークンは、そのリポジトリだけに絞った最小の権限にしてもらう（Contents と Pull requests の読み書き。Issue を取り込むなら Issues も）。組織や全部のリポジトリには付けない
-- `agentflow.yml` は直す行を示し、人がコミットする（設定は人のコミットからだけ読まれる）
+- この PC だけの設定（`repositories`、`execution.local/repos/cloud`、`notify.via/digest`、`linear`、`qa.browser`）は `agentflow.local.yml` に書く（git に入らない。コミットはいらず、watcher の起こし直しで効く）。見本は `agentflow.local.yml.example`
+- `review_response.allowed_reviewers`、`trigger_policy.allowed_actors`、`watcher.bot_logins` は共有の `agentflow.yml` にあり、人がコミットする
 - `git push` で人の既存のブランチや main を書き換えない。初めて上げるときだけ、人に `git push -u origin main` を打ってもらう
 - マージは人がする
 
@@ -20,10 +21,10 @@ disable-model-invocation: true
 2. **GitHub にリポジトリを用意する（人）**
    - 新しく作るなら、private で作ってもらう（README などは足さない）。手元のものを上げるなら `git -C repositories/<名前> remote add origin git@github.com:<あなた>/<名前>.git` と `git -C repositories/<名前> push -u origin main` を人に打ってもらう
    - main を守る設定（Branch protection か Rulesets）で、PR なしの push と force push を止めてもらう。エージェントはマージしないが、人の手違いも防げる
-3. **`agentflow.yml` に remote を書く**
+3. **`agentflow.local.yml` に remote を書く**
    - そのリポジトリの行に `remote: git@github.com:<あなた>/<名前>.git` を足す行を示す。main でないなら `default_branch` も
    - `review_response.allowed_reviewers` と `trigger_policy.allowed_actors` に人の GitHub ID があるかを見る
-   - 人にコミットしてもらう
+   - `remote` と `default_branch` は `agentflow.local.yml`（コミットはいらない）。共有の `agentflow.yml` を直したら、そちらは人がコミットする
 4. **watcher の GitHub の認証（人）**
    - ずっと使うなら GitHub App（README の 4）。`.env` に `GITHUB_APP_ID` と `GITHUB_APP_PRIVATE_KEY_PATH`（鍵のファイルはリポジトリの外に置く）。App のボット名を `watcher.bot_logins` に書く（例: `my-agentflow[bot]`）
    - 試すだけなら、そのリポジトリに絞った fine-grained の個人トークンを `.env` の `GITHUB_TOKEN` に
@@ -31,7 +32,7 @@ disable-model-invocation: true
 5. **そろえて、起こし直す**
    - `npm run af -- repos sync --name <名前>`。`npm run af -- repos list` で `ok` になるのを見る。`origin が ... と違う` と出たら、`remote` か `repositories/<名前>` を人が直す
    - `npm run local:up`（設定を DB に同期する。image も確かめる）
-   - watcher を起こし直す（`npm run watch`）。起動の行に `GITHUB_APP_ID ... がないと push できない` が出ないことを見る
+   - watcher を起こし直す（`npm run service -- restart`。常駐させていなければ `npm run watch`）。起動の行に `GITHUB_APP_ID ... がないと push できない` が出ないことを見る
 6. **試しのタスクで PR が出るのを見る**
    - 小さなタスクを1つ `npm run af -- task create --repo <名前> ... --ready` で入れる
    - 書く役の後に、GitHub に draft の PR が出て、in_review になるのを見る。approved になると draft が外れ、人がレビュアーに指名される

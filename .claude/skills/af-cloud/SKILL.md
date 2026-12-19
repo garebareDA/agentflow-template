@@ -11,7 +11,7 @@ disable-model-invocation: true
 - サーバーを借りる、払う、ssh の鍵を作る、サーバーに入るのは人がする
 - Claude の認証は、動かしている間サーバーのコンテナに渡る。サーバーを使う人を自分だけにしてもらう
 - 送るのはタスクのブランチの git の中身（bundle）とプロンプト、`.claude/` だけ。`allow_bundle_upload: true` は人が決める
-- `agentflow.yml` は人がコミットする
+- `execution.repos` と `execution.cloud` は `agentflow.local.yml` に書く（この PC だけの設定。コミットはいらない）
 
 ## 手順
 1. **ssh（人）**: PC から鍵で `ssh agent@my-server` できる。そのユーザーが docker を動かせる（`ssh agent@my-server docker info`）
@@ -21,7 +21,7 @@ disable-model-invocation: true
    docker compose up -d egress
    ```
    Lean を使うなら `--build-arg LEAN_TOOLCHAIN=<版>` も（PC の image の確かめは、サーバーの image を見ない）
-3. **`agentflow.yml` に書く行を示す**
+3. **`agentflow.local.yml` に書く行を示す**
    ```yaml
    execution:
      repos: { my-game: cloud }
@@ -32,7 +32,7 @@ disable-model-invocation: true
        allow_bundle_upload: true
    ```
    同時に動かす数（`max_parallel_sessions`）と1回の上限（`max_session_minutes`）も聞く
-4. 人がコミットし、`npm run local:up` と watcher の起こし直し。起動のときに `cloud:` の行で足りないものが出ないのを見る
+4. `npm run local:up` と watcher の起こし直し（`npm run service -- restart`）。起動のときに `cloud:` の行で足りないものが出ないのを見る
 5. 小さなタスクを cloud のリポジトリで回す
 
 ## うまくいかないとき

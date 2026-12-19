@@ -15,6 +15,7 @@ Web アプリでもゲームでも同じ骨格を使います。設計の全体�
 | `/af-link-repo` | すでに clone してあるリポジトリを、リンクで足す |
 | `/af-github` | GitHub のリポジトリにして PR で回す |
 | `/af-lean` | 受け入れ条件 [proof]（Lean の証明）を使う |
+| `/af-service` | watcher を常駐させる（Mac の launchd） |
 | `/af-status-line` | ステータスライン、PC の通知、日々のまとめ |
 | `/af-linear` | Linear のチケットを取り込む |
 | `/af-chrome-qa` | Web アプリの QA を Chrome で確かめる |
@@ -53,7 +54,7 @@ Claude Code をこのフォルダで開き `/setup` と打つと、この手順�
    ```bash
    scripts/local-demo-repo.sh hello
    ```
-   `agentflow.yml` の `repositories` に `- { name: hello, stack: web }` を足し、`execution.local.runner` を `docker` にして、人がコミットします。
+   `cp agentflow.local.yml.example agentflow.local.yml` で、この PC だけの設定を作ります。中身は `repositories` の hello と `execution.local.runner: docker` です（git に入らず、コミットもいりません。「この PC だけの設定」を見る）。
 4. タスクを作る（`--ready` で、すぐに取られる状態にする）。
    ```bash
    npm run af -- task create --repo hello --title "掛け算の関数 mul を足す" \
@@ -109,6 +110,25 @@ nix flake check      # 型の確認と、DB を使わない試験
 ```
 シェルの中では、`scripts/test-db.sh` を Docker なしで流せます（`initdb` で作った Postgres に PGHOST などを向ける）。`package-lock.json` を変えたら、`flake.nix` の `npmDepsHash` も変えます（`nix build` が正しい値を出します）。
 
+### この PC だけの設定（agentflow.local.yml）
+PC ごとに違う設定は、git に入らない `agentflow.local.yml` に書きます。watcher と CLI は `agentflow.yml` にこれを重ねて読みます（見本は `agentflow.local.yml.example`）。コミットはいらず、watcher を起こし直せば効きます。
+
+- 書けるのは `repositories`（`agentflow.yml` の一覧に足す）、`execution.local` / `repos` / `cloud`、`notify.via` / `digest`、`watcher.poll_seconds`、`linear`、`qa.browser` だけです
+- 守るパス、承認、マージ、トリガー、上限など、DB の決まりにかかわる設定は書けません。書くと watcher も CLI も止まって知らせます。これらは今までどおり `agentflow.yml` に書いて人がコミットし、`settings sync` で DB に入れます（10）。`settings sync` は `agentflow.yml` だけを読みます
+
+### watcher を常駐させる
+Mac では、watcher を launchd で常駐させられます。ログインすると起き、落ちても起き直します。Claude Code のセッションを閉じても止まりません。
+```bash
+npm run service -- install     # 登録して起こす
+npm run service -- status      # 動いているか
+npm run service -- logs        # ログ（~/Library/Logs/agentflow/watcher.log）
+npm run service -- restart     # 設定を直したとき
+npm run service -- uninstall   # やめる
+```
+- `npm run build` で作り直すと、エージェントが動いていない周回で watcher が自分で止まり、launchd が新しいコードで起こします（常駐させていないときは、ログで知らせるだけ）
+- `npm run local:up` は `npm ci` をするので、先に `uninstall` で止めてから動かします
+- 手順は `/af-service` でも進められます
+
 ## GitHub と一緒に使う（PR を出す）
 `remote` を書いたリポジトリでは、watcher が push して PR を出します。手元で動かすときの用意に加えて、人が用意するもの:
 1. エージェントのイメージ。Claude Code の版を決めて作ります。
@@ -118,7 +138,7 @@ nix flake check      # 型の確認と、DB を使わない試験
 2. 出口のプロキシ: `docker compose up -d egress`。エージェントのコンテナは外に出られないネットワークに入り、Claude の API にだけ出られます。
 3. `.env` に Claude の認証（`claude setup-token` のトークンか API キー）。
 4. `.env` に GitHub App（push と PR を出す権限だけ、製品のリポジトリだけに入れる）。試すだけなら製品のリポジトリに絞った fine-grained の個人トークンでも動きます。
-5. `agentflow.yml` の `execution.local.runner` を `docker` にして、人がコミット。
+5. `agentflow.local.yml` の `execution.local.runner` を `docker` にする。
 
 watcher は PC の上で動かします（`npm run watch`）。1つのタスクの流れ:
 - `repositories/<名前>` の写し（`.worktrees/_mirror/<名前>`、origin は人のリポジトリと同じ GitHub）から、`.worktrees/` にタスク用の worktree を作る。人のリポジトリの `.git` はコンテナに渡さないので、エージェントは人のブランチや設定に触れません。前の版が人のリポジトリから作った worktree は、watcher を起こした最初の回に片付けます（ブランチは GitHub にあるので、次の実行が写しから作り直します）
@@ -130,7 +150,7 @@ watcher は PC の上で動かします（`npm run watch`）。1つのタスク�
 - 1回ごとの費用を記録し、`limits` の金額の上限を超えたら claim を止める
 
 ## 複数のリポジトリを扱う
-`agentflow.yml` の `repositories` に、扱うリポジトリを並べます。GitHub のもの（`remote` あり）と手元だけのもの（`remote` なし）、Web とゲームを混ぜて書けます。タスクは `--repo <名前>` でどれか1つに付き、watcher はリポジトリごとに worktree（`.worktrees/<名前>/`）と写し（`.worktrees/_mirror/<名前>`）を分けて、`claim.max_parallel_tasks` の数まで並べて動かします。
+`agentflow.local.yml`（この PC だけの設定）の `repositories` に、扱うリポジトリを並べます。チームで同じ一覧を使うなら、共有の `agentflow.yml` に書いて人がコミットしてもかまいません（両方に書くと足し合わせます）。GitHub のもの（`remote` あり）と手元だけのもの（`remote` なし）、Web とゲームを混ぜて書けます。タスクは `--repo <名前>` でどれか1つに付き、watcher はリポジトリごとに worktree（`.worktrees/<名前>/`）と写し（`.worktrees/_mirror/<名前>`）を分けて、`claim.max_parallel_tasks` の数まで並べて動かします。
 ```yaml
 repositories:
   - name: my-web
@@ -282,7 +302,7 @@ Web アプリのリポジトリは、コンテナの QA が通った後に、PC 
 1. QA 専用の Chrome のプロフィールを作り、そこに Claude in Chrome の拡張機能を入れて、Claude Code と同じ Claude のアカウントでログインする。ふだんのプロフィール（メールや銀行にログインしているもの）では使わないでください。
 2. `chrome://extensions` で Claude in Chrome の「詳細」を開き、サイトへのアクセスを「特定のサイトで」にして `http://localhost/*` だけを足す。
 3. watcher を動かす PC で `claude --chrome` を一度開き、`/chrome` でつながっているのを確かめる。QA の間は、そのプロフィールの Chrome を開いたままにします。
-4. `agentflow.yml` のリポジトリに書いて、人がコミットする。
+4. `agentflow.local.yml` のリポジトリに書く。
    ```yaml
    repositories:
      - name: my-web

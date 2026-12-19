@@ -9,7 +9,7 @@
 //   - 手元だけで回すリポジトリでは、人が手元でマージしたかを確かめる（syncLocal）
 //   - schedule と file_change のトリガーでタスクを作る（triggers.ts）
 // watcher はマージの処理を持たない（32）。
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type pg from "pg";
 import { dockerSettings, execModeFor, isLocalRepo, loadConfig, testWriterEnabled, type AgentflowConfig } from "../../taskdb/src/config.js";
@@ -131,6 +131,16 @@ export async function claimWork(
 }
 
 const warned = new Set<string>();
+
+/** watcher の本体のファイルを作った時刻（npm run build で変わる）。 */
+export function builtAt(entry: string | undefined): number {
+  try { return entry ? statSync(entry).mtimeMs : 0; } catch { return 0; }
+}
+
+export function rebuilt(entry: string | undefined, since: number): boolean {
+  const now = builtAt(entry);
+  return since > 0 && now > since;
+}
 
 function writeWatcherStatus(root: string, cfg: AgentflowConfig, pre: Preflight | null): void {
   const dir = resolve(root, dockerSettings(cfg).worktreesDir);
@@ -270,6 +280,8 @@ async function main(): Promise<void> {
   let stop = false;
   process.on("SIGINT", () => { stop = true; });
   process.on("SIGTERM", () => { stop = true; });
+  const built = builtAt(process.argv[1]);
+  let toldRebuilt = false;
   do {
     try {
       await tick(d);
@@ -277,6 +289,16 @@ async function main(): Promise<void> {
       console.error(e instanceof Error ? e.message : e);
     }
     if (once) break;
+    // ビルドし直したら、新しいコードで動くよう起き直す。周回の間はエージェントが動いていない
+    // launchd などが起こし直すとき（AGENTFLOW_SUPERVISED=1、scripts/service.sh）だけ自分で止まる
+    if (rebuilt(process.argv[1], built)) {
+      if (process.env.AGENTFLOW_SUPERVISED === "1") {
+        d.log("watcher を作り直したので、新しいコードで起き直す");
+        break;
+      }
+      if (!toldRebuilt) d.log("watcher を作り直した。起こし直すと新しいコードで動く");
+      toldRebuilt = true;
+    }
     await new Promise((r) => setTimeout(r, cfg.watcher.poll_seconds * 1000));
   } while (!stop);
   await d.db.end();

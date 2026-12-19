@@ -27,16 +27,17 @@ disable-model-invocation: true
    - local:up が足りないマイグレーションを入れる。記録のない前の版の DB だと止まるので、入れてある番号を聞いて `scripts/db-migrate.sh --baseline <番号>` を一度だけ動かしてもらう
 4. **試しのリポジトリを作る**
    - `scripts/local-demo-repo.sh hello`
-   - `agentflow.yml` の `repositories` に `- { name: hello, stack: web }` を足し、`execution.local.runner` を `docker` にして、コミットしてもらう
+   - `cp agentflow.local.yml.example agentflow.local.yml`。中身は hello と `runner: docker`。この PC だけの設定で、git に入らずコミットもいらない
 5. **タスクを1つ回す**
    - README の例のとおり `npm run af -- task create --repo hello ... --ready`
-   - `npm run watch -- --once` で1周、または `npm run watch` で回し続ける。進み具合は `npm run af-admin -- queue`
+   - `npm run watch -- --once` で1周、または `npm run watch` で回し続ける。ずっと動かすなら `/af-service`（Mac の launchd で常駐させる）。進み具合は `npm run af-admin -- queue`
    - approved になったら、watcher のログに出る `git -C repositories/hello diff ...` で人に見てもらう。マージは人がする
 
 6. **この先の設定は、それぞれのスキルで進める**（どれも人が `/名前` で呼ぶ）
    - リポジトリを足す: `/af-add-repo`（すでに clone してあるものをリンクで足すなら `/af-link-repo`）
    - GitHub と PR で回す: `/af-github`
    - Lean の証明の条件: `/af-lean`
+   - watcher を常駐させる: `/af-service`
    - ステータスライン、PC の通知、日々のまとめ: `/af-status-line`
    - Linear のチケットの取り込み: `/af-linear`
    - Web アプリの QA を Chrome で: `/af-chrome-qa`
@@ -47,7 +48,7 @@ disable-model-invocation: true
 ## うまくいかないとき
 - `docker` が権限で失敗する: Docker の本体が起きていないか、ユーザーが docker グループにいない
 - image が作れない: `CLAUDE_CODE_VERSION` が空か、存在しない版
-- タスクが進まない: watcher を起こした後に `agentflow.yml` を直した（起こし直す）、`--repo` の名前が `repositories` にない、または `execution.local.runner` が dry-run のまま（プロンプトを記録するだけ）
+- タスクが進まない: watcher を起こした後に `agentflow.yml` か `agentflow.local.yml` を直した（起こし直す）、`--repo` の名前が `repositories` にない、または `execution.local.runner` が dry-run のまま（プロンプトを記録するだけ）
 - 「repositories/<名前> がない」で needs_human になる: `npm run af -- repos sync`（手元だけなら人が置く）の後、`task move ... --to ready` で戻す
 - `repos sync` で `origin が ... と違う`: `repositories/<名前>` に別のリポジトリがある。`agentflow.yml` の `remote` か、そのフォルダを人が直す
 - Linear のチケットが取り込まれない: 最初の1回は時刻を覚えるだけ。`poll_minutes` おきにしか見ない。チケットが自分に付いているか、`pick.states` の名前がチームの状態と同じかを見る。`Linear を読めない` と出たら、`claude` の `/mcp` でログインし直してもらう

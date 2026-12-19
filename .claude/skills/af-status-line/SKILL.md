@@ -10,7 +10,7 @@ disable-model-invocation: true
 ## 守ること
 - 設定ファイルは、書く前に今の中身を読み、ほかのキーを残して足す（丸ごと書き換えない）
 - `~/.claude/settings.json`（全体）を書き換えるのは、人がそうしたいと言ったときだけ
-- `agentflow.yml` は人がコミットする
+- `notify.via` と `notify.digest` は `agentflow.local.yml` に書ける（この PC だけ。コミットはいらない）
 
 ## 手順
 1. **ステータスライン**
@@ -23,6 +23,7 @@ disable-model-invocation: true
      { "statusLine": { "type": "command", "refreshInterval": 30,
        "command": "cd '<このフォルダ>' && node --env-file-if-exists=.env dist/watcher/src/statusline.js" } }
      ```
+   - watcher を常駐させていなければ `/af-service` も勧める（セッションを閉じても止まらなくなる）
    - 書いたら、そのコマンドをそのまま動かして1行が出るのを見る。`DB に届かない` なら DB（`docker compose up -d db`）、`watcher なし` か `watcher 停止` なら watcher（`npm run watch`）
    - 今のセッションには出ないことがあるので、Claude Code を開き直してもらう
 2. **PC の通知**
@@ -32,7 +33,7 @@ disable-model-invocation: true
 3. **承認待ちのまとめ**
    - `notify.digest` の `hour`（PC の時刻）を聞く。止めるなら `digest: false`
    - GitHub の Issue にも毎日書くなら `notify.digest.repo` に GitHub のリポジトリの名前
-4. 直した `agentflow.yml` は人がコミットし、`npm run local:up`（設定の同期）と watcher の起こし直しをしてもらう
+4. watcher を起こし直す（`npm run service -- restart`）。共有の `agentflow.yml` を直したときは、人がコミットして `npm run local:up`（設定の同期）
 
 ## 見方
 - 黄色の「マージ待ち」「承認待ち」と、赤の「人の判断」は人の番

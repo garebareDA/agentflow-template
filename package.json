@@ -21,7 +21,8 @@
     "af": "node --env-file-if-exists=.env dist/taskdb/cli/index.js",
     "af-admin": "node --env-file-if-exists=.env dist/taskdb/admin-cli/index.js",
     "local:up": "bash scripts/local-up.sh",
-    "mcp": "node dist/taskdb/mcp/server.js"
+    "mcp": "node dist/taskdb/mcp/server.js",
+    "service": "scripts/service.sh"
   },
   "dependencies": {
     "pg": "8.23.1",

@@ -41,7 +41,7 @@ git -C "$dir" add .
 git -C "$dir" commit -q -m "初期化"
 
 cat <<EOF
-$dir を作りました。agentflow.yml の repositories に次を足してコミットしてください（remote は書かない）:
+$dir を作りました。agentflow.local.yml の repositories に次を足してください（remote は書かない。コミットはいらない）:
 
   - name: $name
     stack: web

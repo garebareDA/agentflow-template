@@ -22,9 +22,8 @@ Claude Code は、`CLAUDE.md` がなければこのファイルを読む。`CLAU
 - 人だけが `/名前` で呼ぶスキルには `disable-model-invocation: true` を付け、名前を `af-` で始める（付けないと、エージェントのスキルとして DB に自動で入る）
 
 ## コミットと push
-- テンプレートの変更と、その PC だけの設定（`agentflow.yml` の `repositories` に試しのリポジトリを足す、`runner: docker` にする、など）は別のコミットにする。PC だけの設定は push しない
-- PC だけの設定のコミットは一番上に置く。テンプレートの変更は、その下に入れてから並べ直す（作業場所の中身は変えない）
-- 並べ直すと `agentflow.yml` のコミットの名前が変わるので、`af-admin settings sync` で同期し直す
+- その PC だけの設定（試しのリポジトリ、`runner: docker`、`path`、通知など）は `agentflow.local.yml` に書く。git に入らないので、テンプレートのコミットに混ざらない。`agentflow.yml` には、みんなで使う設定だけを書く
+- `agentflow.local.yml` に書けないキー（守るパス、承認、トリガーなど）は、`agentflow.yml` に書いて人がコミットする
 - push は人に頼まれたときだけ。push してよいかは毎回聞く
 - コミットの文は日本語で、何を、なぜ変えたかを書く
 
@@ -44,8 +43,10 @@ docker rm -f af-testdb
 - 試験が落ちたら、変更の前の版でも落ちるかを確かめてから「前から落ちていた」と言う
 
 ## 動かしているもの
-- watcher はビルドし直しても古いコードのまま動く。エージェントが動いていないときに止めて起こし直す
-- `npm run local:up` は `npm ci` をするので、watcher を止めてから動かす
+- watcher は `npm run service -- install`（launchd）で常駐させる。作り直すと、エージェントが動いていない周回で自分で止まり、新しいコードで起きる。手で `npm run watch` を動かしているときは、作り直しても古いコードのまま動くので、自分で起こし直す
+- 設定（`agentflow.yml`、`agentflow.local.yml`）を直したら `npm run service -- restart`
+- `npm run local:up` は `npm ci` をするので、watcher を止めてから動かす（`npm run service -- uninstall`、終わったら `install`）
+- 常駐させた watcher と、手で起こした watcher を同時に動かさない
 - image の作り直し、`nix develop` の初回、`npm ci` は大きなダウンロードになる（Lean の入った image は数 GB）。通信量を気にする場所なら先に聞く
 - `.worktrees/`、`.acceptance/`、`repositories/` の中身は git に入らない。人のリポジトリ（`repositories/<名前>` とそのリンク先）の中身を勝手に変えない
 

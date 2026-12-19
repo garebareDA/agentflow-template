@@ -1,6 +1,7 @@
 // agentflow.yml を読み、値を確かめる。
 // マージだけは設定で変えられない（merge.by は human しか受け付けない）。
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import { parseCron } from "./cron.js";
 
@@ -370,9 +371,77 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   return c;
 }
 
-export function loadConfig(path = process.env.AGENTFLOW_CONFIG ?? "agentflow.yml"): AgentflowConfig {
-  const text = readFileSync(path, "utf8");
-  return validateConfig(parse(text));
+/**
+ * その PC だけの設定（agentflow.local.yml。git に入れない）で重ねてよいところ。
+ * PC ごとに違い、DB の決まりにかかわらないものだけ。repositories は足し、ほかは中身を重ねる（上書き）。
+ * 守るパス、承認、マージ、トリガー、上限などは重ねられない（人のコミットからだけ、10）。
+ */
+export const LOCAL_KEYS: Record<string, readonly string[] | "all"> = {
+  repositories: "all",
+  execution: ["local", "repos", "cloud"],
+  notify: ["via", "digest"],
+  watcher: ["poll_seconds"],
+  linear: "all",
+  qa: ["browser"],
+};
+
+/** agentflow.yml の隣の agentflow.local.yml。AGENTFLOW_LOCAL_CONFIG で変えられ、空にすると読まない。 */
+export function localConfigPath(path: string): string | null {
+  const env = process.env.AGENTFLOW_LOCAL_CONFIG;
+  if (env !== undefined) return env === "" ? null : env;
+  return join(dirname(path), "agentflow.local.yml");
+}
+
+type Doc = Record<string, unknown>;
+const isObj = (v: unknown): v is Doc => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** 中まで重ねる。一覧と値は上書きする。 */
+function deepMerge(base: unknown, top: unknown): unknown {
+  if (!isObj(base) || !isObj(top)) return top;
+  const out: Doc = { ...base };
+  for (const [k, v] of Object.entries(top)) out[k] = deepMerge(base[k], v);
+  return out;
+}
+
+/** 共有の設定に、その PC だけの設定を重ねる。重ねられないキーがあれば ConfigError。 */
+export function overlayLocal(base: Doc, local: Doc): Doc {
+  const bad: string[] = [];
+  const out: Doc = { ...base };
+  for (const [key, value] of Object.entries(local)) {
+    const allowed = LOCAL_KEYS[key];
+    if (!allowed) { bad.push(key); continue; }
+    if (key === "repositories") {
+      if (!Array.isArray(value)) { bad.push("repositories（一覧にする）"); continue; }
+      out.repositories = [...((base.repositories as unknown[] | undefined) ?? []), ...value];
+      continue;
+    }
+    if (allowed === "all") {
+      out[key] = deepMerge(base[key], value);
+      continue;
+    }
+    if (!isObj(value)) { bad.push(key); continue; }
+    const merged: Doc = { ...((isObj(base[key]) ? base[key] : {}) as Doc) };
+    for (const [sub, v] of Object.entries(value)) {
+      if (!allowed.includes(sub)) { bad.push(`${key}.${sub}`); continue; }
+      merged[sub] = deepMerge(merged[sub], v);
+    }
+    out[key] = merged;
+  }
+  if (bad.length) {
+    throw new ConfigError(`agentflow.local.yml に書けないキー: ${bad.join(", ")}（書けるのは repositories、execution.local/repos/cloud、notify.via/digest、watcher.poll_seconds、linear、qa.browser。ほかは agentflow.yml に書いて人がコミットする）`);
+  }
+  return out;
+}
+
+export function loadConfig(path = process.env.AGENTFLOW_CONFIG ?? "agentflow.yml", opts: { local?: boolean } = {}): AgentflowConfig {
+  let doc = parse(readFileSync(path, "utf8")) as Doc;
+  const localPath = opts.local === false ? null : localConfigPath(path);
+  if (localPath && existsSync(localPath)) {
+    const local = parse(readFileSync(localPath, "utf8")) as Doc | null;
+    if (local !== null && !isObj(local)) throw new ConfigError("agentflow.local.yml が空か、形が違う");
+    if (local) doc = overlayLocal(doc, local);
+  }
+  return validateConfig(doc);
 }
 
 function cloudProblems(c: AgentflowConfig): string[] {

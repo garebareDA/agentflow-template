@@ -8,7 +8,7 @@ disable-model-invocation: true
 人と一緒に、README の「決まった時刻と、ファイルの変更でタスクを作る」と、`agentflow.yml` の `triggers` のコメントを進める。Linear は `/af-linear`。
 
 ## 守ること
-- `agentflow.yml` は人がコミットする
+- `triggers` は共有の `agentflow.yml` に書き、人がコミットする（`agentflow.local.yml` には書けない）
 - `file_change` で、エージェントが変えるファイルを見ない（マージのたびにタスクが生まれ続ける）。人が書くファイル（`docs/product.md` など）に絞る
 - 公開リポジトリでは `github_issue` を付けない（誰でも Issue を書ける）。付けるときは `trigger_policy.allowed_actors` とラベルで絞る
 - 1時間に作るタスクの数は `trigger_policy.max_tasks_per_hour` までであることを伝える
