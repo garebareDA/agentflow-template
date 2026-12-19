@@ -9,7 +9,7 @@
 //   - 手元だけで回すリポジトリでは、人が手元でマージしたかを確かめる（syncLocal）
 //   - schedule と file_change のトリガーでタスクを作る（triggers.ts）
 // watcher はマージの処理を持たない（32）。
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type pg from "pg";
 import { dockerSettings, execModeFor, isLocalRepo, loadConfig, testWriterEnabled, type AgentflowConfig } from "../../taskdb/src/config.js";
@@ -30,6 +30,7 @@ import { withSkills } from "./skills.js";
 import { syncSkillFiles } from "./skill-sync.js";
 import { DesktopWatch, desktopEnabled } from "./desktop.js";
 import { imageForRepo, preflight, setRepoImages, type Preflight } from "./preflight.js";
+import { STATUS_FILE, type WatcherStatus } from "./statusline.js";
 import { runQa, runReview } from "./stages.js";
 import { syncIssues, syncLocal, syncPrs } from "./sync.js";
 import { LinearMcp, mcpSettings } from "./linear.js";
@@ -131,6 +132,15 @@ export async function claimWork(
 
 const warned = new Set<string>();
 
+function writeWatcherStatus(root: string, cfg: AgentflowConfig, pre: Preflight | null): void {
+  const dir = resolve(root, dockerSettings(cfg).worktreesDir);
+  mkdirSync(dir, { recursive: true });
+  const s: WatcherStatus = {
+    at: new Date().toISOString(), blocking: pre?.blocking ?? [], warnings: pre?.warnings ?? [], poll_seconds: cfg.watcher.poll_seconds,
+  };
+  writeFileSync(resolve(dir, STATUS_FILE), JSON.stringify(s));
+}
+
 export async function tick(d: Deps): Promise<void> {
   const { db, cfg, log } = d;
   await step(d, "PR の同期", () => syncPrs(d));
@@ -163,6 +173,8 @@ export async function tick(d: Deps): Promise<void> {
     setRepoImages(pre.r.byRepo);
     for (const w of pre.r.warnings) if (!warned.has(w)) { warned.add(w); log(w); }
   });
+  // ステータスライン（statusline.ts）が読む。watcher が動いているかもここの時刻で見る
+  await step(d, "状態のファイル", async () => writeWatcherStatus(d.root, cfg, pre.r));
   if (d.desktop) await step(d, "PC の通知", () => d.desktop!.check(db, pre.r?.blocking ?? []));
   if (pre.r?.blocking.length) return log(`新しい claim を止めている: ${pre.r.blocking.join(" / ")}`);
 

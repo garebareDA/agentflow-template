@@ -297,6 +297,16 @@ watcher は周回ごとに次を確かめ、止める理由があれば新しい
 
 `notify.via` に `desktop` を書くと（既定）、PC の通知でも知らせます。タスクが approved か needs_human になったとき、承認待ちが増えたとき、上の確かめで止まったときです。Mac は `osascript`、Linux は `notify-send` を使い、なければ何もしません。
 
+### Claude Code のステータスラインで見る
+このフォルダで開いた Claude Code の下に、いつも1行出せます（`作業中 0 │ マージ待ち 2 │ 承認待ち 0 │ 人の判断 0`）。止まっている理由や、watcher が止まっていることも出ます。自分だけなら `.claude/settings.local.json` に書きます（git に入らない）。
+
+```json
+{ "statusLine": { "type": "command", "refreshInterval": 30,
+  "command": "cd '<このフォルダの絶対パス>' && node --env-file-if-exists=.env dist/watcher/src/statusline.js" } }
+```
+
+数は DB の `tasks`、`approval_requests`、`runs` から、止まっている理由は watcher が周回ごとに書く `.worktrees/_status.json` から読みます。
+
 ## 承認待ちを1日1回まとめて見る
 watcher は毎日 `notify.digest.hour` 時（PC の時刻、既定 9 時）を過ぎた最初の回に、人が止めているものを1つの一覧にします。
 - マージ待ち（approved）、manual の条件を確かめる待ち、needs_human とその理由、人の承認待ち
