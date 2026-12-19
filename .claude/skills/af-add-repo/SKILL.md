@@ -15,6 +15,7 @@ disable-model-invocation: true
 ## 聞くこと
 1. 名前
 2. GitHub のものか、手元だけか。GitHub なら URL（PR で回すところまでやるなら `/af-github`）
+   - PC のほかの場所にすでに clone してあるなら、clone し直さずにリンクで足せる。`/af-link-repo` に進む
 3. stack: `web`、`game-unity`、`lean`（Lean の証明を使うなら `/af-lean`）、ほか
 4. main でない既定のブランチ（`default_branch`）
 5. 手元だけなら、CI で動かすコマンド（`ci.commands`、例: `[npm test]`）と、依存を入れるコマンド（`ci.install`、例: `npm ci`）

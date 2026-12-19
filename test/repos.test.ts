@@ -117,3 +117,51 @@ test("watcher: repositories/ にないリポジトリのタスクは、そのタ
   cfg.execution.local.runner = "dry-run";
   assert.equal(missingRepo(d, task("web")), null);
 });
+
+test("repos sync: path を書くと、すでに clone してある場所へのリンクを repositories/ に作る", async () => {
+  const root = mkdtempSync(join(tmpdir(), "af-repos-"));
+  const env = fakeGithub(root, "web");
+  const { lstatSync, readlinkSync, symlinkSync } = await import("node:fs");
+  // 人がすでに clone してあるリポジトリ（手元だけのものと、GitHub のもの）
+  const mine = join(root, "code", "mine");
+  mkdirSync(mine, { recursive: true });
+  gsh(mine, "init", "-q", "-b", "main");
+  gsh(mine, "commit", "-q", "--allow-empty", "-m", "init");
+  const webClone = join(root, "code", "web");
+  execFileSync("git", ["clone", "-q", "git@github.com:me/web.git", webClone], { env: { ...process.env, ...env } });
+  const cfg = config([
+    { name: "mine", stack: "web", path: mine },
+    { name: "web", remote: "git@github.com:me/web.git", stack: "web", path: webClone },
+  ]);
+
+  const list = await syncRepos(root, cfg, { network: false });
+  assert.deepEqual(list.map((s) => s.state), ["missing", "missing"]);   // 見るだけのときは作らない
+  const first = await syncRepos(root, cfg, { env, quiet: true });
+  assert.deepEqual(first.map((s) => s.state), ["linked", "linked"]);
+  assert.ok(lstatSync(join(root, "repositories", "mine")).isSymbolicLink());
+  assert.equal(readlinkSync(join(root, "repositories", "web")), webClone);
+  const again = await syncRepos(root, cfg, { env, quiet: true });
+  assert.deepEqual(again.map((s) => s.state), ["ok", "fetched"]);
+  assert.match(again[0]!.note, /へのリンク）$/);
+  assert.deepEqual(strayRepos(root, cfg), []);
+
+  // 別の場所へのリンクや、ふつうのフォルダは触らずに知らせる
+  const other = join(root, "code", "other");
+  mkdirSync(other);
+  gsh(other, "init", "-q", "-b", "main");
+  const cfg2 = config([{ name: "mine", stack: "web", path: other }, { name: "plain", stack: "web", path: mine }]);
+  mkdirSync(join(root, "repositories", "plain"));
+  const bad = await syncRepos(root, cfg2, { quiet: true });
+  assert.deepEqual(bad.map((s) => s.state), ["link_mismatch", "link_mismatch"]);
+  assert.ok(bad.every(isProblem));
+  assert.equal(readlinkSync(join(root, "repositories", "mine")), mine);   // 書き換えない
+
+  // GitHub のものは、リンク先の origin も確かめる
+  symlinkSync(mine, join(root, "repositories", "wrong"));
+  const cfg3 = config([{ name: "wrong", remote: "git@github.com:me/web.git", stack: "web", path: mine }]);
+  assert.equal((await syncRepos(root, cfg3, { network: false }))[0]!.state, "origin_mismatch");
+  // path の先がないとき
+  const cfg4 = config([{ name: "gone", stack: "web", path: join(root, "nowhere") }]);
+  assert.match((await syncRepos(root, cfg4, { quiet: true }))[0]!.note, /git のリポジトリがない/);
+  assert.throws(() => config([{ name: "rel", stack: "web", path: "code/mine" }]), /絶対パスか ~\//);
+});

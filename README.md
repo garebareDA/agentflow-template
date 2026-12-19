@@ -12,6 +12,7 @@ Web アプリでもゲームでも同じ骨格を使います。設計の全体�
 |---|---|
 | `/setup` | 手元で動かす準備（道具、.env、DB、image、試しのタスク） |
 | `/af-add-repo` | 扱うリポジトリを足す |
+| `/af-link-repo` | すでに clone してあるリポジトリを、リンクで足す |
 | `/af-github` | GitHub のリポジトリにして PR で回す |
 | `/af-lean` | 受け入れ条件 [proof]（Lean の証明）を使う |
 | `/af-status-line` | ステータスライン、PC の通知、日々のまとめ |
@@ -155,6 +156,20 @@ npm run af -- repos list               # 見るだけ（clone も fetch もし�
 - watcher は起きたときに同じ確かめをして、足りないものを書き出します。`repositories/` にないリポジトリのタスクは、そのタスクだけ needs_human にし、ほかのリポジトリのタスクは続けます。置いた後に `npm run af -- task move --id <id> --version <n> --to ready --as <名前>` で戻します
 - 名前は重ねられません。Mac は大文字と小文字を区別しないので、`web` と `Web` も重なりとみます。`execution.repos`、トリガーの `repo` と `repos`、`notify.digest.repo` は、`repositories` にある名前だけを書けます
 - `repositories/` の中身は Git に入れません（`.gitignore` 済み）
+
+### すでに clone してあるリポジトリを使う
+PC のほかの場所にすでに clone してあるリポジトリは、`path` を書くと clone し直さずに使えます。`repos sync` が `repositories/<名前>` にその場所へのシンボリックリンクを作ります。
+```yaml
+repositories:
+  - name: my-web
+    path: ~/code/my-web                         # 絶対パスか ~/ で始まるパス
+    remote: git@github.com:<あなた>/my-web.git  # GitHub のものだけ（リンク先の origin と同じでないと止まる）
+    stack: web
+```
+- リンク先が人のリポジトリになります。手元だけのものなら、そこに `agent/<タスク>/try-<n>` のブランチが増え、watcher はそこの main を見てマージに気づきます。ふだんの作業場所を使いたくなければ、別に clone したものを指してください
+- `repositories/<名前>` にふつうのフォルダや別の場所へのリンクがあれば、触らずに `!!` で知らせます
+- エージェントのコンテナが mount するのは `.worktrees/` の写しと作業場所だけなので、リンク先が Docker から見えるかは関係ありません
+- 手順は `/af-link-repo` でも進められます
 
 ## サーバーで動かす（cloud のランナー）
 PC では重い、または PC を止めたいときは、実装する役（直しも）を、人が用意したサーバーの Docker で動かせます。サーバーを借りる、払う、ssh の鍵を作るのは人です。watcher と DB、レビュー、QA、push と PR は今までどおり PC で動きます。

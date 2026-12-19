@@ -1,11 +1,14 @@
 // repositories/ に置くプロダクトのリポジトリを、agentflow.yml の一覧にそろえる（repos sync）。
 //   - remote のあるリポジトリ: なければ clone し、あれば fetch する（人の git の認証を使う）
 //   - remote のないリポジトリ: 手元だけで回すので、人が置く。なければそう伝える
+//   - path を書いたリポジトリ: すでに clone してある場所へのシンボリックリンクを repositories/<名前> に作る
+//     （clone はしない。remote があれば、そのリポジトリで fetch する）
 //   - 一覧にないフォルダは消さず、watcher が見ないことだけ伝える
 // DB は使わない。人が PC で動かす（npm run af -- repos sync）。
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { isLocalRepo, type AgentflowConfig, type RepoConfig } from "./config.js";
 
@@ -21,6 +24,8 @@ export type RepoState =
   | "not_git"         // フォルダはあるが git のリポジトリではない
   | "origin_mismatch" // origin が agentflow.yml の remote と違う
   | "no_branch"       // 既定のブランチがない
+  | "link_mismatch"   // path を書いたが、repositories/<名前> が別の場所へのリンクか、ふつうのフォルダ
+  | "linked"          // いま path へのリンクを作った
   | "error";          // git が失敗した
 
 export interface RepoStatus {
@@ -31,7 +36,7 @@ export interface RepoStatus {
   note: string;
 }
 
-const PROBLEMS: ReadonlySet<RepoState> = new Set(["missing", "not_git", "origin_mismatch", "no_branch", "error"]);
+const PROBLEMS: ReadonlySet<RepoState> = new Set(["missing", "not_git", "origin_mismatch", "no_branch", "link_mismatch", "error"]);
 export const isProblem = (s: RepoStatus): boolean => PROBLEMS.has(s.state);
 
 export function repoPath(root: string, name: string): string {
@@ -60,6 +65,37 @@ function gitLive(cwd: string, args: string[], env?: NodeJS.ProcessEnv, quiet = f
     p.on("error", ng);
     p.on("close", (code) => code === 0 ? ok() : ng(new Error(err.trim().split("\n").pop() || `git ${args[0]} が終了コード ${code} で失敗した`)));
   });
+}
+
+/** ~/ を家のフォルダにする。 */
+export function expandHome(p: string): string {
+  return p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
+}
+
+const lstatOrNull = (p: string) => { try { return lstatSync(p); } catch { return null; } };
+const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+
+/**
+ * path を書いたリポジトリの repositories/<名前> を、その場所へのリンクにそろえる。
+ * 問題があれば文を返す。リンクを作ったら "linked"、もうそろっていれば null。
+ */
+function ensureLink(dir: string, rel: string, path: string, network: boolean): { problem?: [RepoState, string]; linked?: boolean } {
+  const target = expandHome(path);
+  if (!existsSync(target) || !isGitRepo(target)) return { problem: ["missing", `path の ${path} に git のリポジトリがない`] };
+  const l = lstatOrNull(dir);
+  if (!l) {
+    if (!network) return { problem: ["missing", `npm run af -- repos sync で ${path} へのリンクを作る`] };
+    mkdirSync(dirname(dir), { recursive: true });
+    symlinkSync(target, dir, "dir");
+    return { linked: true };
+  }
+  if (!l.isSymbolicLink()) {
+    return { problem: ["link_mismatch", `${rel} がリンクではなくフォルダとしてある。path を使うなら、人がこのフォルダを片付ける（中身は消さない）`] };
+  }
+  if (real(dir) !== real(target)) {
+    return { problem: ["link_mismatch", `${rel} は ${readlinkSync(dir)} を指していて、path の ${path} と違う`] };
+  }
+  return {};
 }
 
 function isGitRepo(dir: string): boolean {
@@ -104,6 +140,15 @@ export async function syncRepo(root: string, repo: RepoConfig, opts: SyncOptions
   const st = (state: RepoState, note: string): RepoStatus => ({ name: repo.name, dir: rel, local, state, note });
   const network = opts.network !== false;
   try {
+    // すでに clone してある場所を使う。clone はせず、そこへのリンクを置く
+    let linked = false;
+    if (repo.path) {
+      const r = ensureLink(dir, rel, repo.path, network);
+      if (r.problem) return st(r.problem[0], r.problem[1]);
+      linked = !!r.linked;
+    }
+    const via = repo.path ? `（${repo.path} へのリンク${linked ? "を作った" : ""}）` : "";
+    const done = (state: RepoState, note: string) => st(linked && state === "ok" ? "linked" : state, `${note}${via}`);
     if (!existsSync(dir)) {
       if (local) {
         return st("missing", `手元だけのリポジトリ。${rel} に git のリポジトリを置く（試しなら scripts/local-demo-repo.sh ${repo.name}）`);
@@ -127,10 +172,10 @@ export async function syncRepo(root: string, repo: RepoConfig, opts: SyncOptions
       } catch {
         return st("no_branch", `origin/${branch} がない（default_branch を書くか、fetch する）`);
       }
-      return network ? st("fetched", "fetch した") : st("ok", "そろっている");
+      return network && !linked ? done("fetched", "fetch した") : done("ok", network ? "fetch した" : "そろっている");
     }
     if (!(await hasBranch(dir, branch))) return st("no_branch", `${branch} がない（default_branch を書く）`);
-    return st("ok", "そろっている（手元だけ）");
+    return done("ok", "そろっている（手元だけ）");
   } catch (e) {
     return st("error", e instanceof Error ? e.message : String(e));
   }
@@ -158,7 +203,7 @@ export function strayRepos(root: string, cfg: AgentflowConfig): string[] {
   if (!existsSync(dir)) return [];
   const names = new Set(cfg.repositories.map((r) => r.name.toLowerCase()));
   return readdirSync(dir, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !names.has(e.name.toLowerCase()))
+    .filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith(".") && !names.has(e.name.toLowerCase()))
     .map((e) => e.name)
     .sort();
 }

@@ -9,6 +9,8 @@ export type ExecMode = "local" | "cloud";
 export interface RepoConfig {
   name: string;
   remote?: string;           // 書かないと、手元だけで回す（push も PR もしない）
+  /** すでに clone してある場所（絶対パスか ~/）。書くと repos sync が repositories/<名前> にシンボリックリンクを作る */
+  path?: string;
   stack: string;
   watch?: boolean;
   default_branch?: string;   // 既定は main
@@ -215,6 +217,9 @@ export function validateConfig(raw: unknown): AgentflowConfig {
     if (!r.name || !/^[a-z0-9][a-z0-9._-]*$/i.test(r.name)) problems.push(`repositories の name が不正: ${r.name}`);
     if (r.remote !== undefined && !/github\.com[:/][^/]+\/[^/]+/.test(r.remote)) {
       problems.push(`repositories.${r.name} の remote は GitHub のもの（手元だけで回すなら remote を書かない）`);
+    }
+    if (r.path !== undefined && (typeof r.path !== "string" || !/^(\/|~\/)/.test(r.path) || /[\n\0]/.test(r.path))) {
+      problems.push(`repositories.${r.name}.path は絶対パスか ~/ で始まるパス`);
     }
     if (r.qa !== undefined) {
       const q = r.qa as Record<string, unknown>;

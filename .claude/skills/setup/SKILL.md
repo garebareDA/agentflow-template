@@ -34,7 +34,7 @@ disable-model-invocation: true
    - approved になったら、watcher のログに出る `git -C repositories/hello diff ...` で人に見てもらう。マージは人がする
 
 6. **この先の設定は、それぞれのスキルで進める**（どれも人が `/名前` で呼ぶ）
-   - リポジトリを足す: `/af-add-repo`
+   - リポジトリを足す: `/af-add-repo`（すでに clone してあるものをリンクで足すなら `/af-link-repo`）
    - GitHub と PR で回す: `/af-github`
    - Lean の証明の条件: `/af-lean`
    - ステータスライン、PC の通知、日々のまとめ: `/af-status-line`
