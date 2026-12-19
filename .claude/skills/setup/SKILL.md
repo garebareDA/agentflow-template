@@ -33,19 +33,16 @@ disable-model-invocation: true
    - `npm run watch -- --once` で1周、または `npm run watch` で回し続ける。進み具合は `npm run af-admin -- queue`
    - approved になったら、watcher のログに出る `git -C repositories/hello diff ...` で人に見てもらう。マージは人がする
 
-6. **自分のリポジトリを足すなら（いくつでも）**
-   - 扱うリポジトリの名前、GitHub の URL（手元だけなら不要）、stack（web か game-unity）を聞き、README の「複数のリポジトリを扱う」の形で `agentflow.yml` の `repositories` に書く行を示す。人がコミットする
-   - `npm run af -- repos sync` で GitHub のものを `repositories/` に clone してもらう（PC の git の認証を使う。ssh の鍵のパスフレーズは人が打つ）。手元だけのものは人が `repositories/<名前>` に置く
-   - 確かめる: `npm run af -- repos list` がすべて `ok` で、`!!` がない
-
-7. **Linear を使うなら（任意）**
-   - API キーは使わない。人に一度だけ、README の「Linear のチケットを取り込む」の `claude mcp add` の2行を打ってもらい、`claude` の `/mcp` でブラウザからログインしてもらう（ログインは人がする）
-   - 確かめる: `claude mcp list` に `linear-readonly`（と書くなら `linear`）が出て、つながっていること
-   - チームの運用を聞く: チームのキー、取ってよい状態の名前、ラベル、進み具合を返す状態の名前。README の「Linear のチケットを取り込む」の形で `agentflow.yml` に書く行を示し、人がコミットする
-8. **Web アプリの QA を Chrome でするなら（任意）**
-   - 拡張機能の導入、Claude へのログイン、Chrome のプロフィールづくりは人がする。README の「Web アプリの QA を Chrome で確かめる」の 1 から 3 を見せる。ふだんのプロフィールでは使わず、サイトへのアクセスは `http://localhost/*` だけにしてもらう
-   - 確かめる: 人に `claude --chrome` を開いて `/chrome` でつながっているかを見てもらう
-   - リポジトリの `qa` に書く行（mode、start、port）を示し、人がコミットする
+6. **この先の設定は、それぞれのスキルで進める**（どれも人が `/名前` で呼ぶ）
+   - リポジトリを足す: `/af-add-repo`
+   - GitHub と PR で回す: `/af-github`
+   - Lean の証明の条件: `/af-lean`
+   - ステータスライン、PC の通知、日々のまとめ: `/af-status-line`
+   - Linear のチケットの取り込み: `/af-linear`
+   - Web アプリの QA を Chrome で: `/af-chrome-qa`
+   - 時刻やファイルの変更、Issue でタスクを作る: `/af-triggers`
+   - サーバーで実装する（cloud のランナー）: `/af-cloud`
+   - エージェントに使わせるスキル: `/af-skills`
 
 ## うまくいかないとき
 - `docker` が権限で失敗する: Docker の本体が起きていないか、ユーザーが docker グループにいない
