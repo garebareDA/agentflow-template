@@ -22,7 +22,7 @@ disable-model-invocation: true
 2. **image**
    - watcher は各リポジトリの main の `lean-toolchain` を読み、版ごとの image（`agentflow-agent:lean-<版>`）を使う。`.env` の `LEAN_TOOLCHAIN` と同じ版なら既定の image を使う
    - Lean を使うのが一部のリポジトリだけなら、`.env` の `LEAN_TOOLCHAIN` は空がよい（既定の image が小さい）。書き換えるのは人
-   - `npm run local:up` で、要る image を作る（「を作る」と出たものだけ作り直す）
+   - `npm run local:up` で、要る image を作る（「を作る」と出たものだけ作り直す）。前の版の image が残っていれば、消すか聞かれる
    - ステータスラインか watcher のログに `image ... がない` が出なくなるのを見る
 3. **設定**
    - `agentflow.yml` の `proof:` を見る（`build: lake build`、`allowed_axioms: [propext, Classical.choice, Quot.sound]`、`timeout_minutes`）。axiom を足すときは理由を聞く。`sorryAx` は入れられない

@@ -5,6 +5,7 @@
 #   3. watcher と CLI を作る（npm ci と build）
 #   4. エージェントのコンテナの image を作る（ないか古いもの。リポジトリの Lean の版ごとにも作る）
 #   5. agentflow.yml を DB の settings に同期する（人のコミットのときだけ）
+#   常駐の watcher（npm run service）は、npm ci の前に止め、終わったら起こし直す。使わなくなった image は聞いてから消す
 # 終わったら、README の「手元で動かす」の続き（リポジトリを足す、タスクを作る、watcher を起こす）をする。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -45,6 +46,19 @@ docker compose exec -T db pg_isready -U postgres -d agentflow >/dev/null || fail
 say "DB にまだ入れていないマイグレーションを入れる"
 scripts/db-migrate.sh || fail "マイグレーションを入れられない（前の版の DB なら、scripts/db-migrate.sh --baseline <入れてある番号>）"
 
+say "動いている watcher を止める"
+# npm ci は watcher が使っているファイルを入れ替えるので、先に止める。常駐のものは終わったら（途中で止まっても）起こし直す
+restart_service=0
+if [ "$(uname)" = Darwin ] && scripts/service.sh running 2>/dev/null; then
+  scripts/service.sh stop
+  restart_service=1
+  trap '[ "$restart_service" = 1 ] && scripts/service.sh start' EXIT
+elif pgrep -f "dist/watcher/src/index.js" >/dev/null; then
+  fail "手で起こした watcher が動いている。止めてから（Ctrl-C）local:up を動かす"
+else
+  echo "動いている watcher はない"
+fi
+
 say "watcher と CLI を作る"
 npm ci
 npm run build
@@ -67,6 +81,33 @@ while IFS=$'\t' read -r state tag lean inputs repos; do
     --build-arg "CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION}" --build-arg "LEAN_TOOLCHAIN=$lean" \
     -t "$tag" runner/ || fail "image $tag を作れない"
 done <<<"$plan"
+
+say "使わなくなった image を見る"
+# どのリポジトリの lean-toolchain も指さなくなった Lean の版の image と、作り直しで名前のなくなった image（1つ数 GB になる）
+base=$(printf '%s\n' "$plan" | head -1 | cut -f2)
+name=${base%:*}
+wanted=$(printf '%s\n' "$plan" | cut -f2)
+unused=$(docker images "$name" --format '{{.Repository}}:{{.Tag}}' | grep ":lean-" | grep -vxF "$wanted" || true)
+dangling=$(docker images -q -f dangling=true -f "label=agentflow.inputs" || true)
+if [ -z "$unused$dangling" ]; then
+  echo "ない"
+else
+  [ -n "$unused" ] && printf '使っていない Lean の版の image:\n%s\n' "$unused"
+  [ -n "$dangling" ] && echo "名前のなくなった古い image: $(printf '%s\n' "$dangling" | wc -l | tr -d ' ') 個"
+  # shellcheck disable=SC2086
+  if [ -t 0 ]; then
+    read -r -p "消す？ [y/N] " ans
+    if [ "$ans" = y ] || [ "$ans" = Y ]; then
+      [ -n "$unused" ] && docker rmi $unused >/dev/null
+      [ -n "$dangling" ] && docker rmi $dangling >/dev/null
+      echo "消した"
+    else
+      echo "残した"
+    fi
+  else
+    echo "消すなら: docker rmi $(printf '%s ' $unused $dangling)"
+  fi
+fi
 
 say "設定を DB に同期する"
 # 人のコミットからだけ同期する（10）。コミットしていない変更や、ボットのコミットなら同期せずに理由を出す

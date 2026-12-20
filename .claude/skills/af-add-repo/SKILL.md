@@ -41,6 +41,7 @@ disable-model-invocation: true
 4. `npm run local:up`（Lean の版ごとの image も作る）。watcher を起こし直す（`npm run service -- restart`）
 5. リポジトリの main に `.claude/skills/` があれば、watcher がスキルとして自動で DB に入れる。`npm run af-admin -- skill list` で見られる
 6. 小さなタスクを1つ入れて回るのを見る
+7. 手元だけのリポジトリには、終わったタスクのブランチが残る。ときどき `npm run af -- repos prune-branches` で確かめて消せることを伝える
 
 ## うまくいかないとき
 - `repositories/<名前> がない` で needs_human: そろえた後に `npm run af -- task move --id <id> --version <n> --to ready --as <名前>`

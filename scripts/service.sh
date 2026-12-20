@@ -4,6 +4,8 @@
 #   scripts/service.sh install    登録して起こす（何度動かしてもよい）
 #   scripts/service.sh uninstall  止めて登録を消す
 #   scripts/service.sh restart    起こし直す
+#   scripts/service.sh stop       登録を残して止める（local:up が npm ci の前に使う）
+#   scripts/service.sh start      stop で止めたものを起こす
 #   scripts/service.sh status     動いているか
 #   scripts/service.sh logs       ログを見る（Ctrl-C で抜ける）
 set -euo pipefail
@@ -28,8 +30,8 @@ cmd="cd '${root//\'/\'\\\'\'}' && if command -v nix >/dev/null 2>&1; then exec n
 # 登録を消し、消え終わる（node も止まる）まで待つ
 stop_job() {
   launchctl bootout "${DOMAIN}/${LABEL}" 2>/dev/null || true
-  for _ in $(seq 1 20); do
-    launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || break
+  for _ in $(seq 1 40); do
+    launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1 || pgrep -f "${root}/dist/watcher/src/index.js|dist/watcher/src/index.js" >/dev/null || break
     sleep 0.5
   done
 }
@@ -67,6 +69,21 @@ PLIST
     rm -f "${PLIST}"
     echo "watcher の常駐をやめた（ログは ${LOG} に残る）"
     ;;
+  stop)
+    [ -f "${PLIST}" ] || { echo "登録されていない"; exit 0; }
+    stop_job
+    echo "watcher を止めた（登録は残っている。scripts/service.sh start で起こす）"
+    ;;
+  start)
+    [ -f "${PLIST}" ] || fail "登録されていない。scripts/service.sh install"
+    launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1 && { echo "もう動いている"; exit 0; }
+    launchctl bootstrap "${DOMAIN}" "${PLIST}"
+    echo "watcher を起こした"
+    ;;
+  running)
+    # local:up から使う: 常駐の watcher が動いていれば 0
+    launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1
+    ;;
   restart)
     launchctl kickstart -k "${DOMAIN}/${LABEL}" || fail "登録されていない。scripts/service.sh install"
     echo "起こし直した"
@@ -81,7 +98,7 @@ PLIST
     tail -n 50 -f "${LOG}"
     ;;
   *)
-    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

@@ -165,3 +165,11 @@ test("repos sync: path を書くと、すでに clone してある場所への�
   assert.match((await syncRepos(root, cfg4, { quiet: true }))[0]!.note, /git のリポジトリがない/);
   assert.throws(() => config([{ name: "rel", stack: "web", path: "code/mine" }]), /絶対パスか ~\//);
 });
+
+test("ブランチの名前から、agentflow のタスクを読む", async () => {
+  const { taskOfBranch } = await import("../taskdb/src/branches.js");
+  assert.equal(taskOfBranch("agent/t_abc123/try-2"), "t_abc123");
+  assert.equal(taskOfBranch("agentflow/tests/t_abc123"), "t_abc123");
+  assert.equal(taskOfBranch("agent/t_abc123/wip"), null);
+  assert.equal(taskOfBranch("feature/x"), null);
+});

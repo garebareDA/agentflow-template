@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // agentflow: エージェントと watcher が使う CLI（agent ロールの接続で動く）。
 // 承認、設定の同期、テストの固定はできない。それは agentflow-admin（人用）の仕事。
+import { createInterface } from "node:readline";
 import { loadConfig } from "../src/config.js";
 import { pool } from "../src/db.js";
 import { addMemory, approveMemory, searchMemories } from "../src/memory.js";
 import { claimNext, createTask, criterionKind, heartbeat, listTasks, transition, type Status } from "../src/tasks.js";
 import { args, need, print } from "../src/args.js";
 import { formatStatuses, isProblem, strayRepos, syncRepos } from "../src/repos.js";
+import { deleteBranches, prunableBranches } from "../src/branches.js";
 
 const HELP = `agentflow <command>
 
@@ -23,6 +25,8 @@ const HELP = `agentflow <command>
   repos sync [--name <名前>]...                  agentflow.yml の repositories を repositories/ にそろえる
                                                  GitHub のものはなければ clone、あれば fetch する（人が PC で動かす。DB は使わない）
   repos list                                     repositories/ の様子を見るだけ（clone も fetch もしない）
+  repos prune-branches [--name <名前>]... [--yes]  手元だけのリポジトリに残った、merged か released のタスクのブランチを消す
+                                                 （agent/<タスク>/try-<n> と agentflow/tests/<タスク>。確かめてから消す）
 `;
 
 async function main(): Promise<void> {
@@ -40,6 +44,23 @@ async function main(): Promise<void> {
   }
   const db = pool("agent");
   try {
+    if (group === "repos" && cmd === "prune-branches") {
+      const root = process.env.AGENTFLOW_ROOT ?? ".";
+      const list = await prunableBranches(db, root, cfg, a.list("name"));
+      if (!list.length) return void process.stdout.write("消すブランチはない\n");
+      for (const p of list) process.stdout.write(`${p.repo}: ${p.branch}（${p.task} は ${p.status}）\n`);
+      let ok = a.flags.yes === true;
+      if (!ok) {
+        if (!process.stdin.isTTY) throw new Error("確かめられないので消さない。消すなら --yes を付ける");
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        const ans = await new Promise<string>((res) => rl.question(`${list.length} 本を repositories/ の人のリポジトリから消す？ [y/N] `, res));
+        rl.close();
+        ok = /^y$/i.test(ans.trim());
+      }
+      if (!ok) return void process.stdout.write("消さなかった\n");
+      await deleteBranches(list);
+      return void process.stdout.write(`消した: ${list.length} 本\n`);
+    }
     if (group === "task" && cmd === "create") {
       const criteria = a.list("criterion").map((body) => ({ kind: criterionKind(body), body }));
       const repo = need(a, "repo");

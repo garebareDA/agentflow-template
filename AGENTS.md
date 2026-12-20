@@ -30,23 +30,19 @@ Claude Code は、`CLAUDE.md` がなければこのファイルを読む。`CLAU
 
 ## テスト
 ```bash
-npm run typecheck
-npm test
+npm run test:all            # 型、単体、DB の結合（使い捨ての Postgres を立てて片付ける）
+npm run test:all -- --no-db # DB の結合を飛ばす
 ```
-DB の結合テストは、使っている DB と同じ名前のユーザー（af_agent など）を作るので、使い捨ての Postgres を別のポートで立てて流す。Mac では `/tmp` が `/private/tmp` の別名で、worktree の場所の確かめが落ちるので、`TMPDIR` を実体のパスにする。`TMPDIR` はテンプレートの外に置く（PC の Claude Code をテンプレートの外で動かすことを確かめる試験がある）。
-```bash
-docker run -d --rm --name af-testdb -e POSTGRES_PASSWORD=pw -p 127.0.0.1:55432:5432 pgvector/pgvector:pg16
-export TMPDIR="$(cd "$(mktemp -d)" && pwd -P)"
-npm run build && PGHOST=localhost PGPORT=55432 PGUSER=postgres PGPASSWORD=pw scripts/test-db.sh
-docker rm -f af-testdb
-```
+- DB の結合の試験は、使っている DB と同じ名前のユーザー（af_agent など）を作るので、使っている DB では流さない。`test:all` は使い捨ての Postgres を 127.0.0.1:55432 に立てる（`AGENTFLOW_TEST_PG_PORT` で変えられる）
+- Mac では `/tmp` が `/private/tmp` の別名で、worktree の場所の確かめが落ちる。`test:all` は `TMPDIR` を、テンプレートの外の実体のパスにする（PC の Claude Code をテンプレートの外で動かすことを確かめる試験がある）。`npm test` だけを手で流すと落ちることがある
 - 変えたところには試験を足す。直したバグは、そのバグで落ちる試験を足してから直す
 - 試験が落ちたら、変更の前の版でも落ちるかを確かめてから「前から落ちていた」と言う
 
 ## 動かしているもの
 - watcher は `npm run service -- install`（launchd）で常駐させる。作り直すと、エージェントが動いていない周回で自分で止まり、新しいコードで起きる。手で `npm run watch` を動かしているときは、作り直しても古いコードのまま動くので、自分で起こし直す
 - 設定（`agentflow.yml`、`agentflow.local.yml`）を直したら `npm run service -- restart`
-- `npm run local:up` は `npm ci` をするので、watcher を止めてから動かす（`npm run service -- uninstall`、終わったら `install`）
+- `npm run local:up` は `npm ci` をするので、常駐の watcher を自分で止め、終わったら起こし直す。手で起こした watcher が動いていると止まるので、先に止める
+- `local:up` は、どのリポジトリも使わなくなった Lean の版の image と、名前のなくなった古い image を見つけたら、消すか聞く
 - 常駐させた watcher と、手で起こした watcher を同時に動かさない
 - image の作り直し、`nix develop` の初回、`npm ci` は大きなダウンロードになる（Lean の入った image は数 GB）。通信量を気にする場所なら先に聞く
 - `.worktrees/`、`.acceptance/`、`repositories/` の中身は git に入らない。人のリポジトリ（`repositories/<名前>` とそのリンク先）の中身を勝手に変えない

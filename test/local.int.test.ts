@@ -510,3 +510,24 @@ test("PC の通知: 前の周回の後に approved、needs_human、承認待ち�
   assert.equal(await w.check(db, ["image がない"]), 0);   // 同じものは二度出さない
   await db.end();
 });
+
+test("手元だけのリポジトリに残った、merged のタスクのブランチだけを消す", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { prunableBranches, deleteBranches } = await import("../taskdb/src/branches.js");
+  const { root, human, cfg } = setup();
+  const done = await createTask(db, { title: "済んだ", repo: "hello", criteria: [{ kind: "checklist", body: "x" }] }, "test", 3);
+  const open = await createTask(db, { title: "途中", repo: "hello", criteria: [{ kind: "checklist", body: "x" }] }, "test", 3);
+  // DB の決まりに沿って merged まで進める
+  let v = (await transition(db, done.id, done.version, "ready", "test")).version;
+  for (const s of ["in_progress", "in_review", "qa", "approved", "merged"] as const) v = (await transition(db, done.id, v, s, "test")).version;
+  for (const b of [`agent/${done.id}/try-1`, `agent/${done.id}/try-2`, `agentflow/tests/${done.id}`, `agent/${open.id}/try-1`, "feature/mine"]) {
+    sh(human, "branch", b);
+  }
+  sh(human, "checkout", "-q", `agent/${done.id}/try-2`);   // 今いるブランチは消さない
+  const list = await prunableBranches(db, root, cfg);
+  assert.deepEqual(list.map((p) => p.branch), [`agent/${done.id}/try-1`, `agentflow/tests/${done.id}`]);
+  await deleteBranches(list);
+  const left = sh(human, "for-each-ref", "--format=%(refname:short)", "refs/heads/").split("\n").sort();
+  assert.deepEqual(left, [`agent/${done.id}/try-2`, `agent/${open.id}/try-1`, "feature/mine", "main"].sort());
+  await db.end();
+});

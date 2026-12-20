@@ -43,4 +43,4 @@ disable-model-invocation: true
 
 ## 外すとき
 - `agentflow.local.yml` から行を消し、`rm repositories/<名前>`（リンクだけ消え、リンク先はそのまま）
-- リンク先に残った `agent/...` のブランチは、人が要らなければ消す
+- リンク先に残った `agent/...` のブランチは、外す前に `npm run af -- repos prune-branches --name <名前>` で、終わったタスクのものを確かめて消せる

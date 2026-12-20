@@ -25,7 +25,7 @@ disable-model-invocation: true
 4. 使い方を伝える
    - 設定（`agentflow.yml`、`agentflow.local.yml`）を直したら: `npm run service -- restart`
    - `npm run build`（か `local:up`）で作り直したら: 何もしなくてよい。エージェントが動いていない周回で自分で止まり、launchd が新しいコードで起こす
-   - `npm run local:up` は `npm ci` をするので、先に `npm run service -- uninstall` で止め、終わったら `install` する
+   - `npm run local:up` は、常駐の watcher を自分で止めて、終わったら起こし直す（手で起こした watcher は先に止める）
    - やめるとき: `npm run service -- uninstall`（ログは残る）
 
 ## うまくいかないとき

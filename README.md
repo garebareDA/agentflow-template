@@ -127,7 +127,7 @@ npm run service -- restart     # 設定を直したとき
 npm run service -- uninstall   # やめる
 ```
 - `npm run build` で作り直すと、エージェントが動いていない周回で watcher が自分で止まり、launchd が新しいコードで起こします（常駐させていないときは、ログで知らせるだけ）
-- `npm run local:up` は `npm ci` をするので、先に `uninstall` で止めてから動かします
+- `npm run local:up` は `npm ci` をするので、常駐の watcher を自分で止め、終わったら起こし直します（手で `npm run watch` を動かしているときは、止めてから）
 - 手順は `/af-service` でも進められます
 
 ### DB の控え
@@ -185,6 +185,7 @@ npm run af -- repos list               # 見るだけ（clone も fetch もし�
 - watcher は起きたときに同じ確かめをして、足りないものを書き出します。`repositories/` にないリポジトリのタスクは、そのタスクだけ needs_human にし、ほかのリポジトリのタスクは続けます。置いた後に `npm run af -- task move --id <id> --version <n> --to ready --as <名前>` で戻します
 - 名前は重ねられません。Mac は大文字と小文字を区別しないので、`web` と `Web` も重なりとみます。`execution.repos`、トリガーの `repo` と `repos`、`notify.digest.repo` は、`repositories` にある名前だけを書けます
 - `repositories/` の中身は Git に入れません（`.gitignore` 済み）
+- 手元だけのリポジトリには、終わったタスクのブランチ（`agent/<タスク>/try-<n>`、`agentflow/tests/<タスク>`）が残ります。`npm run af -- repos prune-branches` で、merged か released のタスクのものを一覧にし、確かめてから消します（今いるブランチと、GitHub のリポジトリのブランチは触りません）
 
 ### すでに clone してあるリポジトリを使う
 PC のほかの場所にすでに clone してあるリポジトリは、`path` を書くと clone し直さずに使えます。`repos sync` が `repositories/<名前>` にその場所へのシンボリックリンクを作ります。
@@ -488,9 +489,9 @@ MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | 
 
 ## テスト
 ```bash
-npm run typecheck
-npm test                                   # 単体テスト
-PGHOST=... PGUSER=... scripts/test-db.sh   # DB の権限と決まり
+npm run test:all                           # 型、単体、DB の結合（使い捨ての Postgres を立てて片付ける）
+npm run test:all -- --no-db                # DB の結合を飛ばす
+PGHOST=... PGUSER=... scripts/test-db.sh   # 別の Postgres で DB の権限と決まりを確かめる
 ```
 
 ## 中身
