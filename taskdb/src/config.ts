@@ -157,6 +157,13 @@ export interface AgentflowConfig {
   watcher: { poll_seconds: number; bot_logins: string[] };
   /** 受け入れ条件のないタスクを、プランナーが条件つきの小さなタスクに分ける（書かなければ動かない） */
   planner?: { enabled?: boolean };
+  /** DB の控え（pg_dump）。watcher が every_hours ごとに dir に取り、新しい keep 個を残す（書かなければ既定値） */
+  backup?: {
+    enabled?: boolean;
+    dir?: string;               // 既定は ~/Library/Application Support/agentflow/backups/<フォルダ名>（Mac）
+    keep?: number;              // 残す数（既定 7）
+    every_hours?: number;       // 何時間ごとに取るか（既定 24）
+  };
   /** proof の条件（Lean の証明）を QA の前に確かめるときの設定（書かなければ既定値） */
   proof?: {
     build?: string;             // 先に動かすコマンド（既定 lake build）
@@ -211,6 +218,13 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   }
   for (const v of c.notify?.via ?? []) {
     if (!["github", "desktop"].includes(v)) problems.push(`notify.via は github か desktop: ${v}`);
+  }
+  if (c.backup !== undefined && c.backup !== null) {
+    const b = c.backup as Record<string, unknown>;
+    if (b.enabled !== undefined && typeof b.enabled !== "boolean") problems.push("backup.enabled は true か false");
+    if (b.dir !== undefined && (typeof b.dir !== "string" || !/^(\/|~\/)/.test(b.dir))) problems.push("backup.dir は絶対パスか ~/ で始まるパス");
+    if (b.keep !== undefined && (!Number.isInteger(b.keep) || (b.keep as number) < 1)) problems.push("backup.keep は 1 以上の整数");
+    if (b.every_hours !== undefined && (typeof b.every_hours !== "number" || (b.every_hours as number) < 1)) problems.push("backup.every_hours は 1 以上");
   }
   if (c.merge?.by !== "human") problems.push("merge.by は human しか受け付けない（エージェントはマージしない）");
   if (!Array.isArray(c.repositories)) problems.push("repositories は一覧にする（空でもよい）");
@@ -383,6 +397,7 @@ export const LOCAL_KEYS: Record<string, readonly string[] | "all"> = {
   watcher: ["poll_seconds"],
   linear: "all",
   qa: ["browser"],
+  backup: "all",
 };
 
 /** agentflow.yml の隣の agentflow.local.yml。AGENTFLOW_LOCAL_CONFIG で変えられ、空にすると読まない。 */
@@ -428,7 +443,7 @@ export function overlayLocal(base: Doc, local: Doc): Doc {
     out[key] = merged;
   }
   if (bad.length) {
-    throw new ConfigError(`agentflow.local.yml に書けないキー: ${bad.join(", ")}（書けるのは repositories、execution.local/repos/cloud、notify.via/digest、watcher.poll_seconds、linear、qa.browser。ほかは agentflow.yml に書いて人がコミットする）`);
+    throw new ConfigError(`agentflow.local.yml に書けないキー: ${bad.join(", ")}（書けるのは repositories、execution.local/repos/cloud、notify.via/digest、watcher.poll_seconds、linear、qa.browser、backup。ほかは agentflow.yml に書いて人がコミットする）`);
   }
   return out;
 }

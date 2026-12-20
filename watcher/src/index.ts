@@ -21,6 +21,7 @@ import {
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
 import { dailyDigest } from "./digest.js";
+import { backupIfDue } from "./backup.js";
 import { ACTOR, runBuilder, workRepo, type Deps } from "./build.js";
 import { BrowserQa, browserQaSettings, browserTarget } from "./browser-qa.js";
 import { runPlanner } from "./plan.js";
@@ -161,6 +162,7 @@ export async function tick(d: Deps): Promise<void> {
   await step(d, "file_change のトリガー", () => syncFileChanges(d));
   await step(d, "毎日の確認", () => dailyAudit(d));
   await step(d, "承認待ちのまとめ", () => dailyDigest(d));
+  await step(d, "DB の控え", () => backupIfDue(d));
 
   const expired = await expireLeases(db, ACTOR);
   if (expired.length) log(`リース切れで担当を外した: ${expired.join(", ")}`);

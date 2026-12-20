@@ -51,6 +51,12 @@ review:
   min_approvals: 1
   reviewer_model: ""         # 書く役と別のモデルにもできる
 
+backup:                      # DB の控え（pg_dump）。watcher が取る。戻すのは人（scripts/db-restore.sh、README「DB の控え」）
+  enabled: true
+  keep: 7                    # 新しいものから残す数
+  every_hours: 24
+  # dir: ~/backups/agentflow # 既定は ~/Library/Application Support/agentflow/backups/<フォルダ名>（PC の中）
+
 proof:                       # [proof] の条件を QA の前に watcher が確かめる（README「Lean で証明する条件」）
   build: lake build          # 先に動かすコマンド（ネットワークなし）
   allowed_axioms: [propext, Classical.choice, Quot.sound]  # 証明に使ってよい axiom。sorryAx は入れられない

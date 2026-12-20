@@ -38,6 +38,7 @@ disable-model-invocation: true
    - GitHub と PR で回す: `/af-github`
    - Lean の証明の条件: `/af-lean`
    - watcher を常駐させる: `/af-service`
+   - DB の控え: `/af-backup`
    - ステータスライン、PC の通知、日々のまとめ: `/af-status-line`
    - Linear のチケットの取り込み: `/af-linear`
    - Web アプリの QA を Chrome で: `/af-chrome-qa`

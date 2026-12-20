@@ -9,6 +9,7 @@ Claude Code は、`CLAUDE.md` がなければこのファイルを読む。`CLAU
 次のことは、人に頼まれても代わりにせず、打つコマンドを示して人に任せる。人がはっきり「やって」と言ったときだけ、その1回だけ代わりに打つ。
 - 製品のリポジトリのマージ（`repositories/<名前>` の main、GitHub の PR）
 - 承認: `af-admin tests approve`（受け入れテストと Lean の仕様の固定）、`af-admin approve` / `reject`、`skill add`、`release`
+- `scripts/db-restore.sh`（今の DB を消して控えから戻す）
 - `.env` の値を書く。`.env` は読まない、表示しない。値をチャットに貼ってもらわない。確かめは `scripts/local-env.sh` と `local:up` の出力で見る
 - アカウント、トークン、GitHub App、ssh の鍵、MCP のログイン
 

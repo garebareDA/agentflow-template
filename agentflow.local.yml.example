@@ -1,7 +1,7 @@
 # この PC だけの設定の見本。agentflow.local.yml に写して使う（git に入れない）。
 # agentflow.yml に重ねて読む。書けるのは次のキーだけ（ほかは agentflow.yml に書いて人がコミットする）:
 #   repositories（agentflow.yml の一覧に足す）、execution.local / repos / cloud、notify.via / digest、
-#   watcher.poll_seconds、linear、qa.browser
+#   watcher.poll_seconds、linear、qa.browser、backup
 repositories:
   - { name: hello, stack: web }                  # 手元だけ（scripts/local-demo-repo.sh hello で作れる）
   # - name: my-web

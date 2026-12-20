@@ -16,6 +16,7 @@ Web アプリでもゲームでも同じ骨格を使います。設計の全体�
 | `/af-github` | GitHub のリポジトリにして PR で回す |
 | `/af-lean` | 受け入れ条件 [proof]（Lean の証明）を使う |
 | `/af-service` | watcher を常駐させる（Mac の launchd） |
+| `/af-backup` | DB の控えを見る、取る、戻す |
 | `/af-status-line` | ステータスライン、PC の通知、日々のまとめ |
 | `/af-linear` | Linear のチケットを取り込む |
 | `/af-chrome-qa` | Web アプリの QA を Chrome で確かめる |
@@ -113,7 +114,7 @@ nix flake check      # 型の確認と、DB を使わない試験
 ### この PC だけの設定（agentflow.local.yml）
 PC ごとに違う設定は、git に入らない `agentflow.local.yml` に書きます。watcher と CLI は `agentflow.yml` にこれを重ねて読みます（見本は `agentflow.local.yml.example`）。コミットはいらず、watcher を起こし直せば効きます。
 
-- 書けるのは `repositories`（`agentflow.yml` の一覧に足す）、`execution.local` / `repos` / `cloud`、`notify.via` / `digest`、`watcher.poll_seconds`、`linear`、`qa.browser` だけです
+- 書けるのは `repositories`（`agentflow.yml` の一覧に足す）、`execution.local` / `repos` / `cloud`、`notify.via` / `digest`、`watcher.poll_seconds`、`linear`、`qa.browser`、`backup` だけです
 - 守るパス、承認、マージ、トリガー、上限など、DB の決まりにかかわる設定は書けません。書くと watcher も CLI も止まって知らせます。これらは今までどおり `agentflow.yml` に書いて人がコミットし、`settings sync` で DB に入れます（10）。`settings sync` は `agentflow.yml` だけを読みます
 
 ### watcher を常駐させる
@@ -128,6 +129,14 @@ npm run service -- uninstall   # やめる
 - `npm run build` で作り直すと、エージェントが動いていない周回で watcher が自分で止まり、launchd が新しいコードで起こします（常駐させていないときは、ログで知らせるだけ）
 - `npm run local:up` は `npm ci` をするので、先に `uninstall` で止めてから動かします
 - 手順は `/af-service` でも進められます
+
+### DB の控え
+タスク、承認の記録、メモリ、スキルは手元の Docker の DB にしかないので、watcher が控えを取ります（`docker compose down -v` などで DB が消えても戻せるように）。
+- `backup.every_hours`（既定 24 時間）ごとに、DB のコンテナの中の `pg_dump -Fc` で1つ取り、新しい `backup.keep`（既定 7）個を残します。表、権限、トリガー、関数がまとめて入ります
+- 置き場所は PC の中です（既定は `~/Library/Application Support/agentflow/backups/<フォルダ名>`）。控えにはタスクの題や指摘などが入るので、PC の外には出しません。変えるときは `agentflow.local.yml` の `backup.dir`
+- 今すぐ取る: `npm run backup`。一覧: `npm run backup -- --list`
+- 戻すのは人だけです。watcher を止めてから `scripts/db-restore.sh <控えのファイル>`。今の DB の控えを先に取り、`yes` と打つと DB を作り直して戻します
+- 手順は `/af-backup` でも進められます
 
 ## GitHub と一緒に使う（PR を出す）
 `remote` を書いたリポジトリでは、watcher が push して PR を出します。手元で動かすときの用意に加えて、人が用意するもの:

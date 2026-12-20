@@ -22,7 +22,8 @@
     "af-admin": "node --env-file-if-exists=.env dist/taskdb/admin-cli/index.js",
     "local:up": "bash scripts/local-up.sh",
     "mcp": "node dist/taskdb/mcp/server.js",
-    "service": "scripts/service.sh"
+    "service": "scripts/service.sh",
+    "backup": "node --env-file-if-exists=.env dist/watcher/src/backup-cli.js"
   },
   "dependencies": {
     "pg": "8.23.1",
