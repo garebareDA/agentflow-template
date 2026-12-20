@@ -84,7 +84,7 @@ export function testsSummary(
     const c = criteria.find((x) => x.idx === t.idx);
     lines.push(`- #${t.idx}「${c?.body ?? ""}」→ ${t.path}`);
     lines.push(isOutsidePath(t.path)
-      ? `  置き場所: リポジトリの外 .acceptance/${taskId}/${t.path.slice(OUTSIDE_DIR.length)}（released になったら消す）`
+      ? `  置き場所: リポジトリの外 .acceptance/${taskId}/${t.path.slice(OUTSIDE_DIR.length)}（released になったら消す。手元だけのリポジトリは merged で消す）`
       : `  置き場所: リポジトリの中（根拠: ${t.rule ?? ""}）`);
     lines.push(`  確かめること: ${t.checks || "（書かれていない）"}`);
     lines.push(`  今の main で: ${t.failed_on_main ? "失敗した" : "失敗を確かめていない"}`);

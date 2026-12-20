@@ -404,7 +404,7 @@ npm run af-admin -- approve --request 12 --by <自分>
 
 1. テストを書く役が、リポジトリのルール（main の版の CLAUDE.md、AGENTS.md、.claude/、CONTRIBUTING.md、docs/ の規約）を読んで置き場所を決め、テストを書く。今の main で失敗することも確かめる
    - **書く場所が決まっていれば**、`agentflow/tests/<タスク>` ブランチを作ってそこに書き、コミットする。根拠のファイルを結果に書く（書かなければ人に渡す）
-   - **決まっていなければ**、リポジトリの外に置く。作業場所の `.agentflow/acceptance/`（git に入らない）に書き、watcher がテンプレートの `.acceptance/<タスク>/` に移す。書く役、QA、proof の確認の前に、watcher がそこから作業場所に写す。タスクが **released** になったら watcher が消す
+   - **決まっていなければ**、リポジトリの外に置く。作業場所の `.agentflow/acceptance/`（git に入らない）に書き、watcher がテンプレートの `.acceptance/<タスク>/` に移す。書く役、QA、proof の確認の前に、watcher がそこから作業場所に写す。タスクが **released** になったら watcher が消す（手元だけのリポジトリはリリースがないので、**merged** で消す）
 2. watcher が、リポジトリの中に書いたものはブランチを人のリポジトリ（GitHub なら origin）に置き、「どの条件を、何で、どこに置いて確かめるか」の一覧を承認待ち（acceptance_tests）に載せる。タスクは needs_human になる。テストの外を変えていたら置かない
 3. 人が一覧とテストを見て、よければ `npm run af-admin -- tests approve --task <id> --by <自分>` で固定する。ハッシュが記録され、ready に戻る
 4. リポジトリの中に書いたときは、ビルダーはテストのブランチから始める（PR の向き先は main のまま）。外に置いたときは main から始める。テストを変えると QA で落ちる

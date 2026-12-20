@@ -3,12 +3,14 @@
 //   - 決まっていなければ、worktree の .agentflow/acceptance/ に書く。ここは git に入れない（info/exclude）
 //     watcher が書き終わったものをテンプレートの .acceptance/<タスク>/ に移し、人はそこを見て承認する
 //   - 書く役、QA、proof の確認の前に、watcher が .acceptance/<タスク>/ から worktree へ写す
-//   - タスクが released になったら .acceptance/<タスク>/ を消す（sweepAcceptance）
+//   - タスクが released になったら .acceptance/<タスク>/ を消す（sweepAcceptance）。
+//     手元だけのリポジトリ（remote なし）にはリリースの流れがないので、merged で消す
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { Deps } from "./build.js";
 import { commonDirOf } from "./git.js";
 
+import { isLocalRepo, type AgentflowConfig } from "../../taskdb/src/config.js";
 import { OUTSIDE_DIR, isOutsidePath, storeBase, storeDir, storePath } from "../../taskdb/src/acceptance-paths.js";
 
 export { OUTSIDE_DIR, isOutsidePath, storeDir, storePath };
@@ -65,14 +67,22 @@ export function materializeOutside(root: string, taskId: string, wtPath: string)
 }
 
 /** released になったタスクと、DB にないタスクの置き場所を消す。 */
-export async function sweepAcceptance(d: Pick<Deps, "db" | "root" | "log">): Promise<string[]> {
+/** 置き場所を消してよいか。DB にないタスク、released、手元だけのリポジトリの merged。 */
+export function sweepable(task: { status: string; repo: string } | undefined, cfg: Pick<AgentflowConfig, "repositories">): boolean {
+  if (!task) return true;
+  if (task.status === "released") return true;
+  if (task.status !== "merged") return false;
+  const repo = cfg.repositories.find((r) => r.name === task.repo);
+  return !!repo && isLocalRepo(repo);
+}
+
+export async function sweepAcceptance(d: Pick<Deps, "db" | "root" | "log" | "cfg">): Promise<string[]> {
   const base = storeBase(d.root);
   if (!existsSync(base)) return [];
   const done: string[] = [];
   for (const id of readdirSync(base)) {
-    const r = await d.db.query<{ status: string }>("select status from tasks where id = $1", [id]);
-    const status = r.rows[0]?.status;
-    if (status && status !== "released") continue;
+    const r = await d.db.query<{ status: string; repo: string }>("select status, repo from tasks where id = $1", [id]);
+    if (!sweepable(r.rows[0], d.cfg)) continue;
     rmSync(join(base, id), { recursive: true, force: true });
     done.push(id);
   }
