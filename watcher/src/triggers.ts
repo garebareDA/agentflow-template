@@ -67,7 +67,7 @@ async function tasksLastHour(db: Deps["db"]): Promise<number> {
 /** 前に作ったタスクがまだ終わっていなければ、その id。 */
 async function openTask(db: Deps["db"], repo: string, prefix: string): Promise<string | null> {
   const r = await db.query<{ id: string }>(
-    `select id from tasks where repo = $1 and source like $2 and status not in ('merged', 'released') limit 1`,
+    `select id from tasks where repo = $1 and source like $2 and status not in ('merged', 'released', 'closed') limit 1`,
     [repo, `${prefix}%`]);
   return r.rows[0]?.id ?? null;
 }

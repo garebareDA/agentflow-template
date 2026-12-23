@@ -9,7 +9,7 @@ import { join } from "node:path";
 import pg from "pg";
 import { parse } from "yaml";
 import { validateConfig } from "../taskdb/src/config.js";
-import { createTask, sendToQa, transition, type Task } from "../taskdb/src/tasks.js";
+import { closeTask, createTask, sendToQa, transition, type Task } from "../taskdb/src/tasks.js";
 import { dailyAudit } from "../watcher/src/audit.js";
 import { runBuilder, type Deps } from "../watcher/src/build.js";
 import {
@@ -213,6 +213,40 @@ test("合格に付いたメモは、直しに戻さず PR に残して QA に進
   await db.query("insert into review_items (id, task_id, round, source, author, body) values ('ri_notes_h', $1, 0, 'human', 'garebareDA', '名前を変える')", [b]);
   await runReview({ ...base, runner: notes } as Deps, await row(db, b));
   assert.equal((await row(db, b)).status, "in_progress");
+  await db.end();
+});
+
+test("やめたタスクは、人だけが閉じられる。動いているものと、待たれているものは閉じない", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const human = new pg.Pool({ connectionString: process.env.TEST_HUMAN_DATABASE_URL });
+  const make = (title: string) => createTask(db, { title, repo: "web", criteria: [{ kind: "checklist", body: "x" }] }, "test", 3);
+  const status = async (id: string) => (await row(db, id)).status;
+
+  const a = await make("やめる");
+  await assert.rejects(closeTask(db, a.id, "builder", "x"), /人だけ/);
+  const waits = await make("待っている");
+  await human.query("insert into task_deps (task_id, depends_on) values ($1, $2)", [waits.id, a.id]);
+  await assert.rejects(closeTask(human, a.id, "garebareDA", "x"), new RegExp(waits.id));
+  assert.equal(await status(a.id), "proposed");
+  await closeTask(human, waits.id, "garebareDA", "x");
+  assert.deepEqual(await closeTask(human, a.id, "garebareDA", "いらない"), { from: "proposed" });
+  assert.equal(await status(a.id), "closed");
+  // 閉じたら先へ進まない
+  await assert.rejects(human.query("update tasks set status = 'ready' where id = $1", [a.id]), /遷移/);
+
+  // QA は、人の確認待ちのときだけ閉じられる
+  const q = await make("QA");
+  let v = (await transition(db, q.id, q.version, "ready", "test")).version;
+  await assert.rejects(closeTask(human, q.id, "garebareDA", "x"), /ready/);
+  v = (await transition(db, q.id, v, "in_progress", "test")).version;
+  v = (await transition(db, q.id, v, "in_review", "test")).version;
+  await transition(db, q.id, v, "qa", "test");
+  await assert.rejects(closeTask(human, q.id, "garebareDA", "x"), /確認待ち/);
+  await db.query("update tasks set waiting_human = true where id = $1", [q.id]);
+  assert.deepEqual(await closeTask(human, q.id, "garebareDA", "実機がない"), { from: "qa" });
+  const e = await db.query<{ note: string }>("select note from task_events where task_id = $1 and to_status = 'closed'", [q.id]);
+  assert.match(e.rows[0]!.note, /実機がない/);
+  await human.end();
   await db.end();
 });
 

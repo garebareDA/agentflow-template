@@ -62,7 +62,7 @@ export async function janitor(d: Deps): Promise<string[]> {
     for (const path of listWorktreeDirs(resolve(d.root, ds.worktreesDir), repo.name)) {
       const r = await d.db.query<{ status: string }>("select status from tasks where worktree = $1", [path]);
       const status = r.rows[0]?.status;
-      if (status && !["merged", "released"].includes(status)) continue;
+      if (status && !["merged", "released", "closed"].includes(status)) continue;
       try {
         await removeWorktree(await workRepo(d.root, d.cfg, repo), path);
         done.push(path);

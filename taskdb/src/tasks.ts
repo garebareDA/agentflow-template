@@ -11,7 +11,8 @@ export type Status =
   | "approved"
   | "merged"
   | "released"
-  | "needs_human";
+  | "needs_human"
+  | "closed";       // 人がやめたと決めた（af-admin task close）。ここから先へは進まない
 
 export interface Task {
   id: string;
@@ -302,6 +303,29 @@ export async function sendToQa(db: Q, taskId: string, by: string): Promise<{ dec
   const items = await db.query("update review_items set status = 'declined' where task_id = $1 and status in ('open', 'needs_human')", [taskId]);
   await logEvent(db, taskId, by, "needs_human", "qa", `sent to QA by human（見送った指摘 ${items.rowCount ?? 0} 件）`);
   return { declined: items.rowCount ?? 0 };
+}
+
+/**
+ * やめたタスクを閉じる（人のロールだけ。DB も確かめる）。DB からは消さない。
+ * 閉じられるのは proposed、needs_human、人の確認待ちの QA。待っているタスクがあれば、そちらが始まらなくなるので閉じない。
+ */
+export async function closeTask(db: Q, taskId: string, by: string, reason: string): Promise<{ from: string }> {
+  const t = await db.query<{ status: string }>("select status from tasks where id = $1 for update", [taskId]);
+  const from = t.rows[0]?.status;
+  if (!from) throw new Error(`タスク ${taskId} がない`);
+  if (!["proposed", "needs_human", "qa"].includes(from)) throw new Error(`タスクが ${from} なので閉じられない（proposed、needs_human、確認待ちのときだけ）`);
+  const waiting = await db.query<{ id: string }>(
+    `select x.id from task_deps d join tasks x on x.id = d.task_id
+      where d.depends_on = $1 and x.status not in ('merged', 'released', 'closed') order by x.id`, [taskId]);
+  if (waiting.rowCount) throw new Error(`このタスクを待っているタスクがある: ${waiting.rows.map((r) => r.id).join(", ")}`);
+  await db.query(
+    "update tasks set status = 'closed', waiting_human = false, assignee = null, assignee_type = null, lease_until = null where id = $1", [taskId]);
+  await db.query("update review_items set status = 'declined' where task_id = $1 and status in ('open', 'needs_human')", [taskId]);
+  await db.query(
+    `update approval_requests set status = 'rejected', decided_at = now()
+      where status = 'pending' and (task_id = $1 or (kind = 'agent_task' and target = $1))`, [taskId]);
+  await logEvent(db, taskId, by, from, "closed", `closed by human: ${reason}`);
+  return { from };
 }
 
 /** いまの QA が、人が needs_human から進めたものか（この遷移は、DB が人のロールにしか許さない）。 */

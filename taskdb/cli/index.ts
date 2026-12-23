@@ -91,6 +91,7 @@ async function main(): Promise<void> {
       } else print({ version: v });
     } else if (group === "task" && cmd === "move") {
       const to = need(a, "to") as Status;
+      if (to === "closed") throw new Error("閉じるのは人だけ（npm run af-admin -- task close）");
       if (to === "merged" || to === "released") throw new Error("merged と released は人の操作を watcher が記録するときだけ");
       print(await transition(db, need(a, "id"), Number(need(a, "version")), to, need(a, "as"), a.str("note")));
     } else if (group === "mem" && cmd === "search") {

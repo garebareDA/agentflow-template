@@ -484,6 +484,7 @@ MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | 
 - `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリ、エージェントが提案したタスクとメモリなど
 - `criterion approve`: 受け入れ条件の承認
 - `task qa`: needs_human で止まった PR を QA に進める
+- `task close`: やめたタスクを閉じる（proposed、needs_human、確認待ちのもの。`--reason` が要る）。履歴は残り、元には戻せない。PR と Issue はそのまま
 - `criterion check --pass | --fail --reason ...`: manual の条件を確かめた結果。通らなければ直しに戻す
 - `tests approve`: テストを書く役が書いた受け入れテストを、一覧を見て固定する（ready に戻る）
 - `tests lock`: main で失敗することを確かめた受け入れテストを固定（ハッシュを記録）

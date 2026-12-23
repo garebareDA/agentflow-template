@@ -46,6 +46,7 @@ qa | QA | 受け入れ条件をすべて満たせば approved にして人に知
 approved | 人 | 人が PR をマージしたら merged。人のレビューで変更を求められたら in_progress に戻る
 merged | リリース | 人が release を実行したら released
 needs_human | 人 | 上限を超えた失敗（設定したとき）、方針の範囲外、ゲートに触れる変更。止まった PR は、人が見て qa に進められる（人のロールだけ）
+closed | なし | 人がやめたと決めたタスク（af-admin task close）。proposed、needs_human、確認待ちの qa から、人のロールだけが閉じる。履歴は残し、先へは進まない
 
 すでに書かれた受け入れ条件の扱い: DB のタスクや Issue に最初から条件が書いてあるときは、それをそのまま取り込んで使う。方針の範囲内なら ready、範囲外は人の承認待ちという流れは変えない。
 

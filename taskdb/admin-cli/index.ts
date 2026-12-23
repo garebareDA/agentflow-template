@@ -12,7 +12,7 @@ import { pool, withTx } from "../src/db.js";
 import { newId } from "../src/ids.js";
 import { decideRequest } from "../src/approvals.js";
 import { DEFAULT_KEY, PUBLIC_KEY_PATH, generateReleaseKey, publicKeyOf, signApproval } from "../src/release.js";
-import { logEvent, sendToQa } from "../src/tasks.js";
+import { logEvent, sendToQa, closeTask } from "../src/tasks.js";
 import { addSkill, approveSkill, parseSkillMarkdown, skillMarkdown } from "../src/skills.js";
 import { lockTests } from "../src/testlock.js";
 import { args, need, print } from "../src/args.js";
@@ -38,6 +38,9 @@ const HELP = `agentflow-admin <command>
                                             （git merge なら watcher が自分で気づく）
   task qa --task <id> --by <名前>           needs_human で止まった PR を見て、これでよければ QA に進める。残った指摘は見送る
                                             （QA が通れば approved になり、マージできる。マージ済みの PR なら merged になる）
+  task close --task <id> --by <名前> --reason <理由>
+                                            やめたタスクを閉じる（proposed、needs_human、確認待ちのもの）。履歴は残り、元には戻せない。
+                                            worktree は片付く。PR と Issue はそのまま
   tests approve --task <id> --by <GitHub ID>
                                             テストを書く役が書いた受け入れテストを、一覧を見て承認し、固定する（ready に戻る）
   tests lock --task <id> --idx <n> [--repo-dir <パス>] --by <GitHub ID>
@@ -144,6 +147,10 @@ async function main(): Promise<void> {
       const task = need(a, "task");
       const r = await withTx(db, (c) => sendToQa(c, task, need(a, "by")));
       print({ qa: task, declined_items: r.declined });
+    } else if (group === "task" && cmd === "close") {
+      const task = need(a, "task");
+      const r = await withTx(db, (c) => closeTask(c, task, need(a, "by"), need(a, "reason")));
+      print({ closed: task, from: r.from });
     } else if (group === "tests" && cmd === "approve") {
       const task = need(a, "task");
       const repoName = (await db.query<{ repo: string }>("select repo from tasks where id = $1", [task])).rows[0]?.repo;

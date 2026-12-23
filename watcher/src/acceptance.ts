@@ -67,10 +67,10 @@ export function materializeOutside(root: string, taskId: string, wtPath: string)
 }
 
 /** released になったタスクと、DB にないタスクの置き場所を消す。 */
-/** 置き場所を消してよいか。DB にないタスク、released、手元だけのリポジトリの merged。 */
+/** 置き場所を消してよいか。DB にないタスク、released、closed、手元だけのリポジトリの merged。 */
 export function sweepable(task: { status: string; repo: string } | undefined, cfg: Pick<AgentflowConfig, "repositories">): boolean {
   if (!task) return true;
-  if (task.status === "released") return true;
+  if (task.status === "released" || task.status === "closed") return true;
   if (task.status !== "merged") return false;
   const repo = cfg.repositories.find((r) => r.name === task.repo);
   return !!repo && isLocalRepo(repo);
