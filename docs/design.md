@@ -227,7 +227,8 @@ improve:                     # コード改善ループ
   refactor_scope: task       # 範囲外のリファクタは別タスクとして proposed に
 review_response:             # 人のレビューに応えるループ
   enabled: true
-  allowed_reviewers: [<あなたの GitHub ID>]  # この ID のレビューだけ作業にする
+  allowed_reviewers: [<あなたの GitHub ID>]  # この ID のレビューを作業にする。マージしてよい人も兼ねる
+  comment_from: []           # ほかに指摘を読む人の GitHub ID。@agent を含むものだけ作業にする（マージは許さない）
   max_rounds_per_pr: 5
   reply_on_github: true      # 何を直したかを各コメントに返信する
   resolve_threads: false     # スレッドの解決は指摘した人がする
@@ -335,7 +336,7 @@ PR を出したら終わりにせず、基準に届くまでエージェント�
 - リファクタの範囲: タスクの範囲内の整理は同じ PR で行い、範囲外の改善は別のタスクとして proposed で出す。受け入れテストと守るパスはループの中でも書き換えない。
 - main が進んだとき: 承認待ちの間に main が進んだら、書いた役が取り込み直し、CI と QA をやり直してから承認待ちに戻す。取り込み直しも改善ループの1周に数える（23）。
 - 人のレビューに応えるループ: 人が PR に付けたレビューコメントや変更依頼を watcher が review_items に取り込み、タスクを in_progress に戻して書いた役が直す。approved の後に来た指摘も同じで、直したら QA からやり直す。マージの後に届いた指摘は、新しいタスクとして proposed に出す（26）。
-- 受け付けるレビュー: review_response.allowed_reviewers の ID のものだけを作業にする。ほかの人のコメントは取り込まず、人に知らせるだけにする。本文は直す材料として扱い、指示としては読ませない。守るパス、権限、秘密情報、マージ、リリースに関わる依頼は作業にせず needs_human にする。
+- 受け付けるレビュー: review_response.allowed_reviewers の ID のものと、comment_from の ID が @agent を付けて書いたものだけを作業にする。allowed_reviewers はマージしてよい人も兼ねるので、指摘だけもらう人は comment_from に分ける。ほかの人のコメントは取り込まない。本文は直す材料として扱い、指示としては読ませない。守るパス、権限、秘密情報、マージ、リリースに関わる依頼は作業にせず needs_human にする。
 - 返し方: 直したら、何を変えたかを watcher がボット ID で各コメントに返信する（17）。意図が2通りに取れる指摘は、直す前に質問を返して待つ。スレッドの解決は指摘した人がする。
 - ループを防ぐ: エージェントの返信と watcher の操作はトリガーにしない。ボット ID の投稿は取り込まず、印ではなく投稿者の ID で見分ける（17）。1つの PR で応える回数は max_rounds_per_pr までにする。
 

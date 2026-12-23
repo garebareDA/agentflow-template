@@ -22,6 +22,16 @@ test("守るパスから agentflow.yml を外せない", () => {
   assert.throws(() => validateConfig(c), /protected_paths/);
 });
 
+test("comment_from は GitHub ID の一覧だけ。全員やボットは書けない", () => {
+  const c = base();
+  c.review_response.comment_from = ["some-friend"];
+  assert.doesNotThrow(() => validateConfig(c));
+  for (const bad of ["all", ["*"], ["helper[bot]"], [""], [1]]) {
+    c.review_response.comment_from = bad;
+    assert.throws(() => validateConfig(c), /comment_from/);
+  }
+});
+
 test("インストール時のスクリプトは止めたまま", () => {
   const c = base();
   c.dependencies.install_scripts = true;

@@ -70,6 +70,8 @@ export interface AgentflowConfig {
   review_response: {
     enabled: boolean;
     allowed_reviewers: string[];
+    /** コメントだけを読む人の GitHub ID。呼びかけ（@agent）を含むものだけ読む。マージしてよい人には入らない */
+    comment_from?: string[];
     max_rounds_per_pr: number;
     reply_on_github: boolean;
     resolve_threads: boolean;
@@ -196,6 +198,10 @@ export function validateConfig(raw: unknown): AgentflowConfig {
   }
   if (c.merge?.draft_until_approved !== undefined && typeof c.merge.draft_until_approved !== "boolean") {
     problems.push("merge.draft_until_approved は true か false");
+  }
+  const from = (raw as { review_response?: { comment_from?: unknown } }).review_response?.comment_from;
+  if (from !== undefined && (!Array.isArray(from) || from.some((x) => typeof x !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(x)))) {
+    problems.push("review_response.comment_from は GitHub ID の一覧（全員という書き方はない）");
   }
   if (c.planner !== undefined && c.planner !== null && (typeof c.planner !== "object" ||
       (c.planner.enabled !== undefined && typeof c.planner.enabled !== "boolean"))) {

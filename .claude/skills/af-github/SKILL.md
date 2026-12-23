@@ -11,7 +11,7 @@ disable-model-invocation: true
 - GitHub のリポジトリを作る、GitHub App やトークンを作る、`.env` に書く、のは人がする。`.env` は読まない、表示しない。値をチャットに貼ってもらわない
 - トークンは、そのリポジトリだけに絞った最小の権限にしてもらう（Contents と Pull requests の読み書き。Issue を取り込むなら Issues も）。組織や全部のリポジトリには付けない
 - この PC だけの設定（`repositories`、`execution.local/repos/cloud`、`notify.via/digest`、`linear`、`qa.browser`）は `agentflow.local.yml` に書く（git に入らない。コミットはいらず、watcher の起こし直しで効く）。見本は `agentflow.local.yml.example`
-- `review_response.allowed_reviewers`、`trigger_policy.allowed_actors`、`watcher.bot_logins` は共有の `agentflow.yml` にあり、人がコミットする
+- `review_response.allowed_reviewers`、`review_response.comment_from`、`trigger_policy.allowed_actors`、`watcher.bot_logins` は共有の `agentflow.yml` にあり、人がコミットする
 - `git push` で人の既存のブランチや main を書き換えない。初めて上げるときだけ、人に `git push -u origin main` を打ってもらう
 - マージは人がする
 
@@ -24,6 +24,7 @@ disable-model-invocation: true
 3. **`agentflow.local.yml` に remote を書く**
    - そのリポジトリの行に `remote: git@github.com:<あなた>/<名前>.git` を足す行を示す。main でないなら `default_branch` も
    - `review_response.allowed_reviewers` と `trigger_policy.allowed_actors` に人の GitHub ID があるかを見る
+   - ほかの人の指摘も読むかを聞く。読むなら `review_response.comment_from` にその人の GitHub ID を足す（`@agent` を含むものだけ読む。`allowed_reviewers` はマージしてよい人も兼ねるので、指摘だけの人は入れない）
    - `remote` と `default_branch` は `agentflow.local.yml`（コミットはいらない）。共有の `agentflow.yml` を直したら、そちらは人がコミットする
 4. **watcher の GitHub の認証（人）**
    - ずっと使うなら GitHub App（README の 4）。`.env` に `GITHUB_APP_ID` と `GITHUB_APP_PRIVATE_KEY_PATH`（鍵のファイルはリポジトリの外に置く）。App のボット名を `watcher.bot_logins` に書く（例: `my-agentflow[bot]`）

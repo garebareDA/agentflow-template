@@ -74,7 +74,8 @@ improve:                     # コード改善ループ
 
 review_response:             # 人のレビューに応えるループ
   enabled: true
-  allowed_reviewers: [garebareDA]  # この ID のレビューだけ作業にする
+  allowed_reviewers: [garebareDA]  # この ID のレビューを作業にする。マージしてよい人も兼ねる
+  comment_from: []           # ほかに指摘を読む人の GitHub ID。@agent を含むコメントとレビューだけ作業にする（マージは許さない）
   max_rounds_per_pr: 5
   reply_on_github: true      # 何を直したかを各コメントに返信する
   resolve_threads: false     # スレッドの解決は指摘した人がする

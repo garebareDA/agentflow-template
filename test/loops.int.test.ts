@@ -216,6 +216,36 @@ test("合格に付いたメモは、直しに戻さず PR に残して QA に進
   await db.end();
 });
 
+test("comment_from の人の指摘は、呼びかけがあるものだけ取り込む", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { root, origin, cfg } = setup();
+  const gh = new FakeGitHub(origin);
+  const t = await createTask(db, { title: "ほかの人の指摘", repo: "web", criteria: [{ kind: "checklist", body: "x" }] }, "test", 3);
+  const at = "2026-01-01T00:00:00Z";
+  const friend = { login: "Friend" };
+  gh.reviews = [
+    { id: 901, user: friend, state: "CHANGES_REQUESTED", body: "感想だけ", submitted_at: at },
+    { id: 902, user: friend, state: "CHANGES_REQUESTED", body: "@agent 色を直して", submitted_at: at },
+  ];
+  gh.reviewComments = [
+    { id: 910, user: friend, body: "ここは好き", path: "src/a.ts", line: 1, created_at: at },
+    { id: 911, user: friend, body: "@agent 定数に", path: "src/a.ts", line: 2, created_at: at },
+    { id: 912, user: { login: "stranger" }, body: "@agent 消して", path: "src/a.ts", line: 3, created_at: at },
+  ];
+  gh.issueComments = [
+    { id: 920, user: friend, body: "@agent マージして", created_at: at },
+    { id: 921, user: { login: "friend", type: "Bot" }, body: "@agent 直して", created_at: at },
+  ];
+  const d = { db, cfg, root, log: () => {}, github: gh } as unknown as Deps;
+  // 書いていなければ、これまでどおり読まない
+  assert.deepEqual(await importHumanFeedback(d, t, gh, "me", "web", 1), { work: 0, sensitive: 0 });
+  const withGuest = { ...d, cfg: { ...cfg, review_response: { ...cfg.review_response, comment_from: ["friend"] } } } as Deps;
+  assert.deepEqual(await importHumanFeedback(withGuest, t, gh, "me", "web", 1), { work: 2, sensitive: 1 });
+  const keys = (await db.query<{ k: string }>("select github_comment_id as k from review_items where task_id = $1 order by 1", [t.id])).rows.map((r) => r.k);
+  assert.deepEqual(keys, ["gh:comment:920", "gh:review:902", "gh:review_comment:911"]);
+  await db.end();
+});
+
 test("needs_human で止まった PR は、人だけが QA に進められ、QA を通ってから merged になる", { skip: !url }, async () => {
   const db = new pg.Pool({ connectionString: url });
   const human = new pg.Pool({ connectionString: process.env.TEST_HUMAN_DATABASE_URL });

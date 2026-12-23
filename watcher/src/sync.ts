@@ -140,27 +140,30 @@ export async function toFix(d: Deps, task: Task, note: string): Promise<void> {
  * 許可したレビュアーの指摘を review_items に入れる。同じコメントは二度入れない。
  * - レビューの本文（承認だけのものは除く）と、行へのコメントは指摘として読む
  * - PR の会話のコメントは、呼びかけ（既定は @agent）があるものだけ読む
+ * - comment_from の人のものは、どこに書かれても、呼びかけがあるものだけ読む
  */
 export async function importHumanFeedback(
   d: Deps, task: Task, gh: GitHub, owner: string, name: string, n: number,
 ): Promise<{ work: number; sensitive: number }> {
   const allowed = new Set(d.cfg.review_response.allowed_reviewers);
   const bots = d.cfg.watcher.bot_logins;
-  const ok = (login: string, type?: string) => allowed.has(login) && !isBot(login, bots, type);
   const mention = String(d.cfg.triggers.find((t) => t.type === "issue_comment")?.mention ?? "@agent");
+  const guests = new Set((d.cfg.review_response.comment_from ?? []).map((x) => x.toLowerCase()));
+  const ok = (user: { login: string; type?: string }, body: string) => !isBot(user.login, bots, user.type)
+    && (allowed.has(user.login) || (guests.has(user.login.toLowerCase()) && body.includes(mention)));
 
   const found: Array<{ key: string; author: string; body: string }> = [];
   for (const rv of await gh.listReviews(owner, name, n)) {
-    if (!ok(rv.user.login, rv.user.type) || rv.state === "APPROVED" || rv.state === "DISMISSED" || !rv.body?.trim()) continue;
+    if (!ok(rv.user, rv.body ?? "") || rv.state === "APPROVED" || rv.state === "DISMISSED" || !rv.body?.trim()) continue;
     found.push({ key: `gh:review:${rv.id}`, author: rv.user.login, body: rv.body });
   }
   for (const c of await gh.listReviewComments(owner, name, n)) {
-    if (!ok(c.user.login, c.user.type) || !c.body.trim()) continue;
+    if (!ok(c.user, c.body) || !c.body.trim()) continue;
     const where = c.path ? `${c.path}${c.line ? `:${c.line}` : ""}: ` : "";
     found.push({ key: `gh:review_comment:${c.id}`, author: c.user.login, body: where + c.body });
   }
   for (const c of await gh.listIssueComments(owner, name, n)) {
-    if (!ok(c.user.login, c.user.type) || !c.body.includes(mention)) continue;
+    if (!ok(c.user, c.body) || !c.body.includes(mention)) continue;
     found.push({ key: `gh:comment:${c.id}`, author: c.user.login, body: c.body });
   }
 
