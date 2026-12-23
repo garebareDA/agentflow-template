@@ -11,7 +11,6 @@
       "Bash(pnpm add*)",
       "Bash(yarn add*)",
       "Bash(pip install*)",
-      "Bash(agentflow-admin*)",
       "Bash(*HUMAN_DATABASE_URL*)",
       "Read(.env)",
       "Read(.env.*)",
