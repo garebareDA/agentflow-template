@@ -9,6 +9,7 @@ import { claimNext, createTask, criterionKind, heartbeat, listTasks, transition,
 import { args, need, print } from "../src/args.js";
 import { formatStatuses, isProblem, strayRepos, syncRepos } from "../src/repos.js";
 import { deleteBranches, prunableBranches } from "../src/branches.js";
+import { closeReview, listReviewPrs, openReview } from "../src/review-prs.js";
 
 const HELP = `agentflow <command>
 
@@ -27,6 +28,9 @@ const HELP = `agentflow <command>
   repos list                                     repositories/ の様子を見るだけ（clone も fetch もしない）
   repos prune-branches [--name <名前>]... [--yes]  手元だけのリポジトリに残った、merged か released のタスクのブランチを消す
                                                  （agent/<タスク>/try-<n> と agentflow/tests/<タスク>。確かめてから消す）
+  review list                                    自分がレビューを頼まれている PR の一覧（gh のログインで読む。JSON）
+  review open --repo <名前> --pr <番号>          その PR を .worktrees/_review/<名前>/pr-<番号> に取り出す（コードは動かさない）
+  review close --repo <名前> --pr <番号>         取り出したものを片付ける（手を入れた跡があれば消さない）
 `;
 
 async function main(): Promise<void> {
@@ -41,6 +45,15 @@ async function main(): Promise<void> {
     process.stdout.write(`${formatStatuses(list, strayRepos(root, cfg))}\n`);
     if (list.some(isProblem)) process.exitCode = 1;
     return;
+  }
+  if (group === "review") {
+    // DB は使わず、GitHub にも書かない。人が PC で動かす
+    const root = process.env.AGENTFLOW_ROOT ?? ".";
+    if (cmd === "list") return print(await listReviewPrs(root, cfg));
+    if (cmd !== "open" && cmd !== "close") throw new Error("review は list、open、close のどれか");
+    const repo = need(a, "repo");
+    const pr = Number(need(a, "pr"));
+    return print(cmd === "open" ? await openReview(root, cfg, repo, pr) : { removed: await closeReview(root, cfg, repo, pr) });
   }
   const db = pool("agent");
   try {

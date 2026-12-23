@@ -366,6 +366,17 @@ GitHub との同期（PC は外から届かないので、`watcher.poll_seconds`
 
 1日1回（`merge.audit_bot_merges: daily`）、許可した人以外がマージした PR と、PR を通らずに既定のブランチへ入ったコミットを探し、見つけたら警告の Issue を立てます。
 
+## 人の PR をレビューする
+自分がレビューを頼まれている PR を集め、ふだんの作業場所を触らずに取り出せます。PC の `gh` のログインで読むだけで、GitHub には何も書きません。
+```bash
+npm run af -- review list                         # 頼まれている PR（repo が null のものは repositories にない）
+npm run af -- review open --repo my-web --pr 12   # .worktrees/_review/my-web/pr-12 に取り出す。もう一度打つと新しいコミットにそろえる
+npm run af -- review close --repo my-web --pr 12  # 片付ける。手を入れた跡があれば消さない
+```
+- 取り出せるのは `repositories` にある GitHub のリポジトリだけです。ほかのものは `/af-link-repo` か `/af-add-repo` で足します
+- 取り出すだけで、PR のコードは動かしません。`npm ci` などは、中身を見てから自分で打ちます
+- エージェントのタスクとは別です。DB には入らず、watcher も見ません
+
 ## 動かす前の確かめと、PC の通知
 watcher は周回ごとに次を確かめ、止める理由があれば新しい仕事を取りません（動いているものは止めません）。
 
@@ -490,6 +501,7 @@ npm run af-admin -- skill retire --id <id> --by <自分>
 - `task create | list | claim | heartbeat | move`（`npm run af -- ...` で `.env` を読んで動く）
 - `mem search | add | approve`（承認は proposed のメモリを、書いた役とは別の役が）
 - `repos sync | list`: `repositories/` を `agentflow.yml` の一覧にそろえる（人が PC で動かす。DB は使わない。上の「複数のリポジトリを扱う」）
+- `review list | open | close`: 自分がレビューを頼まれている PR を見て、取り出す（人が PC で動かす。DB は使わない。上の「人の PR をレビューする」）
 
 MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | task_create | mem_search | mem_add`。作るものはすべて proposed。詳しくは `taskdb/mcp/README.md`
 
