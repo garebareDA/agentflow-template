@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { dockerSettings, draftUntilApproved, isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
 import { newId } from "../../taskdb/src/ids.js";
 import {
-  criteriaFor, finishRun, heartbeat, setFields, startRun, transition, type Task,
+  criteriaFor, finishRun, heartbeat, sentToQaByHuman, setFields, startRun, transition, type Task,
 } from "../../taskdb/src/tasks.js";
 import { ACTOR, judgeRun, workRepo, type Deps } from "./build.js";
 import { commonDirOf, ensureWorktree, git } from "./git.js";
@@ -28,6 +28,7 @@ interface Ctx {
   owner: string;
   name: string;
   version: number;
+  merged?: boolean; // 人が task qa で進めた、マージ済みの PR（qaPr が決める）
 }
 
 async function release(d: Deps, task: Task, version: number): Promise<void> {
@@ -136,6 +137,21 @@ async function openPr(d: Deps, task: Task, ctx: Ctx) {
   return pr.state === "open" ? { sha: pr.head.sha } : null;
 }
 
+/** QA で見る PR。人が task qa で進めたタスクは、PR がマージ済みでも QA をかける（QA を通さずに merged にはしない）。 */
+async function qaPr(d: Deps, task: Task, ctx: Ctx): Promise<{ sha: string; merged: boolean } | null> {
+  if (ctx.local) return { sha: "", merged: false };
+  const pr = await d.github!.getPr(ctx.owner, ctx.name, task.pr_number!);
+  ctx.merged = pr.merged && await sentToQaByHuman(d.db, task.id);
+  return pr.state === "open" || ctx.merged ? { sha: pr.head.sha, merged: ctx.merged } : null;
+}
+
+/** QA や approve で通らなかった。マージ済みの PR は同じ PR で直せないので、人に戻す。 */
+async function qaFailed(d: Deps, task: Task, ctx: Ctx, note: string): Promise<void> {
+  if (!ctx.merged) return backToFix(d, task, ctx.version, note);
+  await transition(d.db, task.id, ctx.version, "needs_human", ACTOR, `マージ済みの PR が QA を通らなかった: ${note}`);
+  await notify(d, task, "needs-human", `マージ済みの PR に QA をかけましたが、通りませんでした。直しは新しいタスクにしてください。\n\n${note}`);
+}
+
 /**
  * CI の状態。GitHub のリポジトリは GitHub の CI を見る。手元だけのときは、ci を書いていれば
  * コンテナの中で動かす（書いていなければ、QA がテストを動かして確かめる）。
@@ -233,7 +249,7 @@ export function changedAcceptanceTests(
 export async function runQa(d: Deps, task: Task): Promise<void> {
   const ctx = context(d, task);
   if (!ctx || (!ctx.local && !d.github)) return release(d, task, task.version);
-  const pr = await openPr(d, task, ctx);
+  const pr = await qaPr(d, task, ctx);
   if (!pr) return release(d, task, ctx.version);
   if (!d.cfg.qa.enabled) return approve(d, task, ctx);   // QA を切ったときは CI と指摘だけで決める
 
@@ -253,7 +269,7 @@ export async function runQa(d: Deps, task: Task): Promise<void> {
   const tampered = changedAcceptanceTests(wt.path, rows);
   if (tampered.length) {
     await addItems(d, task, "qa", tampered);
-    return backToFix(d, task, ctx.version, "受け入れテストが変えられていた");
+    return qaFailed(d, task, ctx, "受け入れテストが変えられていた");
   }
 
   // proof の条件（Lean の証明）は、QA のエージェントより前に watcher がコンパイルして確かめる
@@ -276,7 +292,7 @@ export async function runQa(d: Deps, task: Task): Promise<void> {
     }
     if (proof.failures.length) {
       await addItems(d, task, "qa", proof.failures.map((f) => f.reason));
-      return backToFix(d, task, ctx.version, `proof の確認で ${proof.failures.length} 件が通らなかった`);
+      return qaFailed(d, task, ctx, `proof の確認で ${proof.failures.length} 件が通らなかった`);
     }
   }
 
@@ -295,7 +311,7 @@ export async function runQa(d: Deps, task: Task): Promise<void> {
   const next = qaDecision(result.criteria, result.failedIdx);
   if (next === "fix") {
     await addItems(d, task, "qa", result.items);
-    return backToFix(d, task, ctx.version, `QA で ${result.items.length} 件の条件が通らなかった`);
+    return qaFailed(d, task, ctx, `QA で ${result.items.length} 件の条件が通らなかった`);
   }
 
   // Web アプリは、PC の Chrome でも画面を操作して確かめる（qa.mode: browser）
@@ -322,7 +338,7 @@ export async function runQa(d: Deps, task: Task): Promise<void> {
       }
       const items = b.failed.map((f) => `受け入れ条件 #${f.idx} が Chrome で通らない: ${f.reason}`);
       await addItems(d, task, "qa", items);
-      return backToFix(d, task, ctx.version, `Chrome の QA で ${items.length} 件の条件が通らなかった`);
+      return qaFailed(d, task, ctx, `Chrome の QA で ${items.length} 件の条件が通らなかった`);
     }
   }
   await setFields(d.db, task.id, ctx.version, { qa_sha: wt.head }).then((v) => { ctx.version = v; });
@@ -372,18 +388,19 @@ export function applyQaReport(
 
 async function approve(d: Deps, task: Task, ctx: Ctx): Promise<void> {
   // 最後にもう一度: CI が通っていて、開いた指摘がないこと
-  const pr = await openPr(d, task, ctx);
+  const pr = await qaPr(d, task, ctx);
   if (!pr) return release(d, task, ctx.version);
   const checks = await ci(d, task, ctx, pr.sha);
   if (checks.state === "pending") return release(d, task, ctx.version);
   if (checks.state === "failure") {
     await addItems(d, task, "ci", checks.failures);
-    return backToFix(d, task, ctx.version, "CI が失敗した");
+    return qaFailed(d, task, ctx, "CI が失敗した");
   }
   const open = await d.db.query("select 1 from review_items where task_id = $1 and status in ('open', 'needs_human')", [task.id]);
-  if ((open.rowCount ?? 0) > 0) return backToFix(d, task, ctx.version, "開いた指摘が残っている");
+  if ((open.rowCount ?? 0) > 0) return qaFailed(d, task, ctx, "開いた指摘が残っている");
   await transition(d.db, task.id, ctx.version, "approved", ACTOR, "レビュー、CI、QA を通過");
-  await announceApproved(d, task);
+  // もうマージしてあれば、次の同期が merged と記録する。マージは頼まない
+  if (!pr.merged) await announceApproved(d, task);
 }
 
 async function announceApproved(d: Deps, task: Task): Promise<void> {

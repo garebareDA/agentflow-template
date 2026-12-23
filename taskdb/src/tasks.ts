@@ -297,11 +297,18 @@ export async function sendToQa(db: Q, taskId: string, by: string): Promise<{ dec
   if (human.rowCount) throw new Error("人の指摘が残っている。直しに戻すか、指摘を片付けてから進める");
   const r = await db.query(
     `update tasks set status = 'qa', waiting_human = false, qa_sha = null, assignee = null, assignee_type = null, lease_until = null
-      where id = $1 and status = 'needs_human' and merged_by is null returning id`, [taskId]);
-  if ((r.rowCount ?? 0) === 0) throw new Error("needs_human で、まだマージしていないタスクだけ QA に進められる");
+      where id = $1 and status = 'needs_human' and not (local_review and merged_by is not null) returning id`, [taskId]);
+  if ((r.rowCount ?? 0) === 0) throw new Error("needs_human のタスクだけ QA に進められる（手元だけのリポジトリは、マージの前だけ）");
   const items = await db.query("update review_items set status = 'declined' where task_id = $1 and status in ('open', 'needs_human')", [taskId]);
   await logEvent(db, taskId, by, "needs_human", "qa", `sent to QA by human（見送った指摘 ${items.rowCount ?? 0} 件）`);
   return { declined: items.rowCount ?? 0 };
+}
+
+/** いまの QA が、人が needs_human から進めたものか（この遷移は、DB が人のロールにしか許さない）。 */
+export async function sentToQaByHuman(db: Q, taskId: string): Promise<boolean> {
+  const r = await db.query<{ from_status: string | null }>(
+    "select from_status from task_events where task_id = $1 and to_status = 'qa' order by at desc limit 1", [taskId]);
+  return r.rows[0]?.from_status === "needs_human";
 }
 
 /**

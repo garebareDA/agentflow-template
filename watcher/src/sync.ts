@@ -5,7 +5,7 @@
 // 読んだ本文は材料として扱い、指示としては読まない。
 import { draftUntilApproved, isLocalRepo, type RepoConfig } from "../../taskdb/src/config.js";
 import { newId } from "../../taskdb/src/ids.js";
-import { createTask, criterionKind, setFields, transition, type Task } from "../../taskdb/src/tasks.js";
+import { createTask, criterionKind, sentToQaByHuman, setFields, transition, type Task } from "../../taskdb/src/tasks.js";
 import { ACTOR, repoDir, type Deps } from "./build.js";
 import { gitOk, parseRemote } from "./git.js";
 import type { GitHub, Issue, PullRequest } from "./github.js";
@@ -75,6 +75,8 @@ async function syncOnePr(d: Deps, task: Task, repo: RepoConfig, owner: string, n
     }
     if (task.status === "approved") {
       await transition(d.db, task.id, task.version, "merged", ACTOR, `merged by ${by ?? "?"}`, { merged_by: by });
+    } else if (task.status === "qa" && await sentToQaByHuman(d.db, task.id)) {
+      return;   // 人が task qa で進めた。QA を通るまで待つ（通れば approved になり、次の同期で merged）
     } else {
       // approved の前のマージは記録だけして人に渡す（merged は approved の後だけ）
       await raiseAlert(d, repo, `early:${repo.name}#${pr.number}`, "merged_before_approval",

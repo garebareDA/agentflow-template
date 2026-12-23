@@ -344,7 +344,7 @@ PR は**ドラフトで出し、改善ループ（CI、レビュー、QA、直�
 GitHub との同期（PC は外から届かないので、`watcher.poll_seconds` ごとに問い合わせる）:
 - 人がマージしたら merged にし、マージした人を記録する。approved の前のマージや、許可した人以外のマージは警告の Issue（`agentflow-alert`）を立てる
 - マージされずに閉じた PR は needs_human にする
-- needs_human で止まった PR を見て、これでよければ `npm run af-admin -- task qa --task <id> --by <名前>` で QA に進める。残った指摘は見送ったことになり、QA が通れば approved になる。**マージは approved を待つ**（止まったままマージすると、タスクは needs_human のまま残る）
+- needs_human で止まった PR を見て、これでよければ `npm run af-admin -- task qa --task <id> --by <名前>` で QA に進める。残った指摘は見送ったことになり、QA が通れば approved になる。**マージは approved を待つ**（止まったままマージすると、タスクは needs_human のまま残る。GitHub の PR なら、マージした後でも `task qa` で QA にかけられ、通れば merged になる。通らなければ needs_human に戻るので、直しは新しいタスクにする）
 - `allowed_reviewers` のレビュー本文と行へのコメント、`@agent` を含む PR のコメントを指摘として取り込み、直しに戻す（PR ごとに `max_rounds_per_pr` 回まで）。ほかの人の指摘も読むなら、`comment_from` に GitHub ID を足す。その人のものは、行へのコメントやレビュー本文も `@agent` を含むものだけ読む（`allowed_reviewers` はマージしてよい人も兼ねるので、指摘だけの人は入れない）。マージ、リリース、秘密、権限、守るファイルの話は作業にせず needs_human にする。直したら、どれを直したかを PR に返す
 - approved の PR が main と衝突したら、取り込んで直すよう直しに戻す
 - `triggers` に `github_issue` を書くと、`trigger_policy.allowed_actors` が作った Issue（`labels` を指定すればそのラベル付きだけ）をタスクにする。本文の `- [ ] 条件` を受け入れ条件にして ready に、条件がなければ needs_human にして Issue にコメントする。初回は起動した時点から読み、過去の Issue はタスクにしない

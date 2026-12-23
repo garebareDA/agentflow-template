@@ -216,6 +216,51 @@ test("合格に付いたメモは、直しに戻さず PR に残して QA に進
   await db.end();
 });
 
+test("QA の前にマージした PR も、人が task qa で進めれば、QA を通ってから merged になる", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const human = new pg.Pool({ connectionString: process.env.TEST_HUMAN_DATABASE_URL });
+  const { root, origin, cfg } = setup();
+  const gh = new FakeGitHub(origin);
+  const base = { db, cfg, root, log: () => {}, github: gh, push };
+  const sync = () => syncPrs(base as unknown as Deps);
+  const stuckAndMerged = async (title: string, file: string) => {
+    const t = await createTask(db, { title, repo: "web", criteria: [{ kind: "checklist", body: "動く" }] }, "test", 3);
+    const v = (await transition(db, t.id, t.version, "ready", "test")).version;
+    await transition(db, t.id, v, "in_progress", "test", "claim", { assignee: "builder", assignee_type: "agent" });
+    await runBuilder({ ...base, runner: new WriteRunner({ [file]: "export const x = 1;\n" }) } as Deps, await row(db, t.id));
+    const task = await row(db, t.id);
+    gh.prs.set(task.pr_number!, { ...gh.prs.get(task.pr_number!)!, state: "closed", merged: true, merged_by: { login: "garebareDA" } });
+    return task;
+  };
+
+  // 人が進めていないものは、これまでどおり警告して needs_human
+  const a = await stuckAndMerged("先にマージした", "src/early.ts");
+  await sync();
+  assert.equal((await row(db, a.id)).status, "needs_human");
+  const alerts = gh.issues.length;
+  assert.ok(alerts > 0);
+
+  await sendToQa(human, a.id, "garebareDA");
+  await sync();
+  assert.equal((await row(db, a.id)).status, "qa");   // QA を通るまで merged にも needs_human にもしない
+  const asked = gh.reviewers.length;
+  await runQa({ ...base, runner: new ReportRunner({ status: "done", summary: "", passed: [0] }) } as Deps, await row(db, a.id));
+  assert.equal((await row(db, a.id)).status, "approved");
+  assert.equal(gh.reviewers.length, asked);           // マージ済みなので、レビューもマージも頼まない
+  await sync();
+  assert.equal((await row(db, a.id)).status, "merged");
+  assert.equal(gh.issues.length, alerts);
+
+  // QA を通らなければ、マージ済みの PR では直させず、人に戻す
+  const b = await stuckAndMerged("通らない", "src/bad.ts");
+  await sync();
+  await sendToQa(human, b.id, "garebareDA");
+  await runQa({ ...base, runner: new ReportRunner({ status: "done", summary: "", passed: [], failed: [{ idx: 0, reason: "動かない" }] }) } as Deps, await row(db, b.id));
+  assert.equal((await row(db, b.id)).status, "needs_human");
+  await human.end();
+  await db.end();
+});
+
 test("comment_from の人の指摘は、呼びかけがあるものだけ取り込む", { skip: !url }, async () => {
   const db = new pg.Pool({ connectionString: url });
   const { root, origin, cfg } = setup();

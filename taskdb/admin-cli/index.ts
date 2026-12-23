@@ -37,7 +37,7 @@ const HELP = `agentflow-admin <command>
   task merged --task <id> --by <名前>       手元でスカッシュや cherry-pick でマージしたとき、merged と記録する
                                             （git merge なら watcher が自分で気づく）
   task qa --task <id> --by <名前>           needs_human で止まった PR を見て、これでよければ QA に進める。残った指摘は見送る
-                                            （QA が通れば approved になり、マージできる）
+                                            （QA が通れば approved になり、マージできる。マージ済みの PR なら merged になる）
   tests approve --task <id> --by <GitHub ID>
                                             テストを書く役が書いた受け入れテストを、一覧を見て承認し、固定する（ready に戻る）
   tests lock --task <id> --idx <n> [--repo-dir <パス>] --by <GitHub ID>
