@@ -1,7 +1,9 @@
 // GitHub の REST API。トークンはリポジトリごとの GitHub App の短命トークン（35）か、
-// 試すときだけの個人のトークン（GITHUB_TOKEN）。どちらもエージェントのコンテナには渡さない。
+// 試すときだけの個人のトークン（GITHUB_TOKEN か、PC の gh のログイン）。どれもエージェントのコンテナには渡さない。
+import { execFile } from "node:child_process";
 import { createSign } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { promisify } from "node:util";
 
 const API = "https://api.github.com";
 
@@ -15,6 +17,39 @@ export class StaticToken implements TokenSource {
   async token(): Promise<string> {
     return this.value;
   }
+}
+
+async function ghAuthToken(): Promise<string> {
+  const { stdout } = await promisify(execFile)("gh", ["auth", "token", "--hostname", "github.com"], { timeout: 15_000 });
+  return stdout;
+}
+
+/**
+ * PC の gh のログインを使う。トークンはファイルに書かず、10分ごとに gh に聞き直す。
+ * 人の全リポジトリに効くので、絞りたいときは GitHub App にする（35）。
+ */
+export class GhLogin implements TokenSource {
+  private hit: { token: string; until: number } | null = null;
+  constructor(
+    private readonly read: () => Promise<string> = ghAuthToken,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async token(): Promise<string> {
+    if (this.hit && this.hit.until > this.now()) return this.hit.token;
+    // gh の出力や元のエラーは、トークンが混ざるかもしれないので載せない
+    const token = (await this.read().catch(() => "")).trim();
+    if (!token) throw new Error("gh からトークンを取れない（gh auth login がまだか、gh がない）");
+    this.hit = { token, until: this.now() + 10 * 60 * 1000 };
+    return token;
+  }
+}
+
+/** .env の設定（GitHub App、GITHUB_TOKEN の順）を使い、なければ gh のログインを使う。gh も使えなければ null。 */
+export async function findTokens(env = process.env, gh: TokenSource = new GhLogin()): Promise<TokenSource | null> {
+  const set = AppTokens.fromEnv(env);
+  if (set) return set;
+  return gh.token("", "").then(() => gh, () => null);
 }
 
 function b64url(x: Buffer | string): string {

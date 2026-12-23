@@ -146,7 +146,10 @@ npm run service -- uninstall   # やめる
    ```
 2. 出口のプロキシ: `docker compose up -d egress`。エージェントのコンテナは外に出られないネットワークに入り、Claude の API にだけ出られます。
 3. `.env` に Claude の認証（`claude setup-token` のトークンか API キー）。
-4. `.env` に GitHub App（push と PR を出す権限だけ、製品のリポジトリだけに入れる）。試すだけなら製品のリポジトリに絞った fine-grained の個人トークンでも動きます。
+4. `.env` に GitHub App（push と PR を出す権限だけ、製品のリポジトリだけに入れる）。試すだけなら、`.env` に何も書かず、PC の `gh` のログイン（`gh auth login`）でも動きます。
+   - 使う順は、GitHub App、`GITHUB_TOKEN`、`gh` のログインです。`gh` に替えるときは `.env` の `GITHUB_TOKEN` の行を消します
+   - `gh` のトークンは、あなたの全リポジトリに書き込めます。ファイルには書かず、コンテナにも渡しませんが、ずっと使うなら製品のリポジトリに絞れる GitHub App にしてください
+   - fine-grained の個人トークンは CI の結果（Checks）を読めず、レビューの前で止まります
 5. `agentflow.local.yml` の `execution.local.runner` を `docker` にする。
 
 watcher は PC の上で動かします（`npm run watch`）。1つのタスクの流れ:

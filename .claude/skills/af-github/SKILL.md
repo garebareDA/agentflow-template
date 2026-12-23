@@ -27,7 +27,7 @@ disable-model-invocation: true
    - `remote` と `default_branch` は `agentflow.local.yml`（コミットはいらない）。共有の `agentflow.yml` を直したら、そちらは人がコミットする
 4. **watcher の GitHub の認証（人）**
    - ずっと使うなら GitHub App（README の 4）。`.env` に `GITHUB_APP_ID` と `GITHUB_APP_PRIVATE_KEY_PATH`（鍵のファイルはリポジトリの外に置く）。App のボット名を `watcher.bot_logins` に書く（例: `my-agentflow[bot]`）
-   - 試すだけなら、そのリポジトリに絞った fine-grained の個人トークンを `.env` の `GITHUB_TOKEN` に
+   - 試すだけなら、`.env` に何も書かず `gh auth login` のログインを使う（全リポジトリに効くことを伝える。fine-grained の個人トークンは CI の結果を読めず、レビューの前で止まる）
    - 書けたら教えてもらう。値は見ない
 5. **そろえて、起こし直す**
    - `npm run af -- repos sync --name <名前>`。`npm run af -- repos list` で `ok` になるのを見る。`origin が ... と違う` と出たら、`remote` か `repositories/<名前>` を人が直す

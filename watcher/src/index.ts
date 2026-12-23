@@ -38,7 +38,7 @@ import { LinearMcp, mcpSettings } from "./linear.js";
 import { linearTriggers, syncLinear } from "./linear-sync.js";
 import { syncFileChanges, syncSchedules } from "./triggers.js";
 import { listWorktreeDirs, removeWorktree } from "./git.js";
-import { AppTokens, GitHub } from "./github.js";
+import { AppTokens, findTokens, GhLogin, GitHub } from "./github.js";
 import { makeCi } from "./local-ci.js";
 import { makeCloud } from "./cloud.js";
 import { DockerRunner, DryRunner, type Job, type Runner } from "./runner.js";
@@ -256,9 +256,12 @@ export function makeRunner(cfg: AgentflowConfig, root: string): Runner {
 async function main(): Promise<void> {
   const cfg = loadConfig();
   const root = resolve(process.env.AGENTFLOW_ROOT ?? ".");
-  const tokens = AppTokens.fromEnv();
-  if (!tokens && cfg.execution.local.runner === "docker" && cfg.repositories.some((r) => !isLocalRepo(r))) {
-    console.error("GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY_PATH（試すときは GITHUB_TOKEN）がないと push できない");
+  // gh のログインは人の全リポジトリに効くので、GitHub のリポジトリを扱うときだけ使い、使うことを書き出す
+  const onGitHub = cfg.execution.local.runner === "docker" && cfg.repositories.some((r) => !isLocalRepo(r));
+  const tokens = onGitHub ? await findTokens() : AppTokens.fromEnv();
+  if (tokens instanceof GhLogin) console.error("GitHub: .env に設定がないので、gh のログインを使う（全リポジトリに効く。絞るなら GitHub App）");
+  if (!tokens && onGitHub) {
+    console.error("GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY_PATH（試すときは gh auth login か GITHUB_TOKEN）がないと push できない");
   }
   // Linear は、PC の Claude Code に足した Linear の MCP で読み書きする（ログインは人が一度だけ。README）
   const linear = linearTriggers(cfg).length ? new LinearMcp(mcpSettings(cfg)) : null;
