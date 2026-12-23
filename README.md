@@ -344,6 +344,7 @@ PR は**ドラフトで出し、改善ループ（CI、レビュー、QA、直�
 GitHub との同期（PC は外から届かないので、`watcher.poll_seconds` ごとに問い合わせる）:
 - 人がマージしたら merged にし、マージした人を記録する。approved の前のマージや、許可した人以外のマージは警告の Issue（`agentflow-alert`）を立てる
 - マージされずに閉じた PR は needs_human にする
+- needs_human で止まった PR を見て、これでよければ `npm run af-admin -- task qa --task <id> --by <名前>` で QA に進める。残った指摘は見送ったことになり、QA が通れば approved になる。**マージは approved を待つ**（止まったままマージすると、タスクは needs_human のまま残る）
 - `allowed_reviewers` のレビュー本文と行へのコメント、`@agent` を含む PR のコメントを指摘として取り込み、直しに戻す（PR ごとに `max_rounds_per_pr` 回まで）。マージ、リリース、秘密、権限、守るファイルの話は作業にせず needs_human にする。直したら、どれを直したかを PR に返す
 - approved の PR が main と衝突したら、取り込んで直すよう直しに戻す
 - `triggers` に `github_issue` を書くと、`trigger_policy.allowed_actors` が作った Issue（`labels` を指定すればそのラベル付きだけ）をタスクにする。本文の `- [ ] 条件` を受け入れ条件にして ready に、条件がなければ needs_human にして Issue にコメントする。初回は起動した時点から読み、過去の Issue はタスクにしない
@@ -482,6 +483,7 @@ MCP（`agentflow-mcp`、`.mcp.json` に登録済み）: `task_get | task_list | 
 - `queue`: 承認待ちの一覧
 - `approve | reject --request <id>`: 条件の言い換え、足された条件、global のメモリ、エージェントが提案したタスクとメモリなど
 - `criterion approve`: 受け入れ条件の承認
+- `task qa`: needs_human で止まった PR を QA に進める
 - `criterion check --pass | --fail --reason ...`: manual の条件を確かめた結果。通らなければ直しに戻す
 - `tests approve`: テストを書く役が書いた受け入れテストを、一覧を見て固定する（ready に戻る）
 - `tests lock`: main で失敗することを確かめた受け入れテストを固定（ハッシュを記録）

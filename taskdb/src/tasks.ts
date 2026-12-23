@@ -289,6 +289,22 @@ export async function busyAgents(db: Q): Promise<number> {
 }
 
 /**
+ * needs_human で止まった PR を、人が見て QA に進める（人のロールだけ。DB も確かめる）。
+ * エージェントが残した指摘と、人の判断に回した話題は、人が見送ったことにする。直しを待つ人の指摘が残っていれば進めない。
+ */
+export async function sendToQa(db: Q, taskId: string, by: string): Promise<{ declined: number }> {
+  const human = await db.query("select 1 from review_items where task_id = $1 and source = 'human' and status = 'open'", [taskId]);
+  if (human.rowCount) throw new Error("人の指摘が残っている。直しに戻すか、指摘を片付けてから進める");
+  const r = await db.query(
+    `update tasks set status = 'qa', waiting_human = false, qa_sha = null, assignee = null, assignee_type = null, lease_until = null
+      where id = $1 and status = 'needs_human' and merged_by is null returning id`, [taskId]);
+  if ((r.rowCount ?? 0) === 0) throw new Error("needs_human で、まだマージしていないタスクだけ QA に進められる");
+  const items = await db.query("update review_items set status = 'declined' where task_id = $1 and status in ('open', 'needs_human')", [taskId]);
+  await logEvent(db, taskId, by, "needs_human", "qa", `sent to QA by human（見送った指摘 ${items.rowCount ?? 0} 件）`);
+  return { declined: items.rowCount ?? 0 };
+}
+
+/**
  * レビューや QA の段階で、エージェントを起こす前に失敗したときに、リースを minutes 分後までに縮める。延ばすことはしない。
  * すぐに外さないのは、同じ失敗を毎周くり返さないため。
  */

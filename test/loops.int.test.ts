@@ -9,7 +9,7 @@ import { join } from "node:path";
 import pg from "pg";
 import { parse } from "yaml";
 import { validateConfig } from "../taskdb/src/config.js";
-import { createTask, transition, type Task } from "../taskdb/src/tasks.js";
+import { createTask, sendToQa, transition, type Task } from "../taskdb/src/tasks.js";
 import { dailyAudit } from "../watcher/src/audit.js";
 import { runBuilder, type Deps } from "../watcher/src/build.js";
 import {
@@ -213,6 +213,50 @@ test("合格に付いたメモは、直しに戻さず PR に残して QA に進
   await db.query("insert into review_items (id, task_id, round, source, author, body) values ('ri_notes_h', $1, 0, 'human', 'garebareDA', '名前を変える')", [b]);
   await runReview({ ...base, runner: notes } as Deps, await row(db, b));
   assert.equal((await row(db, b)).status, "in_progress");
+  await db.end();
+});
+
+test("needs_human で止まった PR は、人だけが QA に進められ、QA を通ってから merged になる", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const human = new pg.Pool({ connectionString: process.env.TEST_HUMAN_DATABASE_URL });
+  const { root, origin, cfg } = setup();
+  const gh = new FakeGitHub(origin);
+  const base = { db, cfg, root, log: () => {}, github: gh, push };
+  const t = await createTask(db, { title: "止まった PR", repo: "web", criteria: [{ kind: "checklist", body: "動く" }] }, "test", 3);
+  const v = (await transition(db, t.id, t.version, "ready", "test")).version;
+  await assert.rejects(sendToQa(human, t.id, "garebareDA"), /needs_human/);   // 止まっていないものは進めない
+  await transition(db, t.id, v, "in_progress", "test", "claim", { assignee: "builder", assignee_type: "agent" });
+  await runBuilder({ ...base, runner: new WriteRunner({ "src/stuck.ts": "export const x = 1;\n" }) } as Deps, await row(db, t.id));
+  let task = await row(db, t.id);
+  await transition(db, t.id, task.version, "needs_human", "test", "指摘を直すコミットがなかった");
+  const item = (id: string, source: string) =>
+    db.query("insert into review_items (id, task_id, round, source, body) values ($1, $2, 0, $3, 'x')", [id, t.id, source]);
+  await item("ri_stuck_r", "reviewer");
+
+  // エージェントは進められない。人の指摘が残っていれば人も進めない
+  await assert.rejects(sendToQa(db, t.id, "builder"), /人だけ/);
+  await item("ri_stuck_h", "human");
+  await assert.rejects(sendToQa(human, t.id, "garebareDA"), /人の指摘/);
+  await db.query("update review_items set status = 'fixed' where id = 'ri_stuck_h'");
+  assert.equal((await row(db, t.id)).status, "needs_human");
+
+  // 人の判断に回した話題（status が needs_human）も片付ける。残すと QA の後で直しに戻る
+  await item("ri_stuck_s", "human");
+  await db.query("update review_items set status = 'needs_human' where id = 'ri_stuck_s'");
+  assert.deepEqual(await sendToQa(human, t.id, "garebareDA"), { declined: 2 });
+  task = await row(db, t.id);
+  assert.equal(task.status, "qa");
+  await runQa({ ...base, runner: new ReportRunner({ status: "done", summary: "", passed: [0] }) } as Deps, task);
+  assert.equal((await row(db, t.id)).status, "approved");
+  gh.prs.set(task.pr_number!, { ...gh.prs.get(task.pr_number!)!, state: "closed", merged: true, merged_by: { login: "garebareDA" } });
+  await syncPrs(base as unknown as Deps);
+  assert.equal((await row(db, t.id)).status, "merged");
+
+  // PR のないタスクは進めない
+  const n = await createTask(db, { title: "PR なし", repo: "web", criteria: [{ kind: "checklist", body: "動く" }] }, "test", 3);
+  await transition(db, n.id, n.version, "needs_human", "test", "x");
+  await assert.rejects(sendToQa(human, n.id, "garebareDA"), /PR/);
+  await human.end();
   await db.end();
 });
 
