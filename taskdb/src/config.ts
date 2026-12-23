@@ -15,6 +15,8 @@ export interface RepoConfig {
   stack: string;
   watch?: boolean;
   default_branch?: string;   // 既定は main
+  /** エージェントのコンテナの /tools に、読み取り専用で重ねる image（コンパイラなど）。PC の Docker にあるものだけ */
+  tools_image?: string;
   /** QA のしかた。browser なら、コンテナの QA の後に PC の Chrome（Claude in Chrome）でも確かめる（Web アプリ向け） */
   qa?: {
     mode?: "container" | "browser";
@@ -241,6 +243,10 @@ export function validateConfig(raw: unknown): AgentflowConfig {
     }
     if (r.path !== undefined && (typeof r.path !== "string" || !/^(\/|~\/)/.test(r.path) || /[\n\0]/.test(r.path))) {
       problems.push(`repositories.${r.name}.path は絶対パスか ~/ で始まるパス`);
+    }
+    // docker の --mount の値に入るので、「,」などで別の指定を足せない名前だけにする
+    if (r.tools_image !== undefined && (typeof r.tools_image !== "string" || !/^[a-z0-9][a-z0-9._\/:@-]*$/i.test(r.tools_image))) {
+      problems.push(`repositories.${r.name}.tools_image は image の名前にする`);
     }
     if (r.qa !== undefined) {
       const q = r.qa as Record<string, unknown>;

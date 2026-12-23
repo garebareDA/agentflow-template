@@ -128,6 +128,10 @@ export async function preflight(d: { db: pg.Pool; cfg: AgentflowConfig; root: st
       const who = s.repos.length ? `（${s.repos.join(", ")} が使う）` : "";
       blocking.push(`image ${s.tag}${who}${why}。npm run local:up で作り直す`);
     }
+    // 重ねる image（tools_image）は人が用意する。あるかだけを見る
+    for (const r of d.cfg.repositories) {
+      if (r.tools_image && (await label(r.tools_image)) === null) blocking.push(`tools_image ${r.tools_image}（${r.name} が使う）が PC の Docker にない。作るか、設定から外す`);
+    }
   }
   const pending = await pendingMigrations(d.db, d.root);
   if (pending.length) blocking.push(`DB に入れていないマイグレーションがある: ${pending.join(", ")}。scripts/db-migrate.sh を動かす`);

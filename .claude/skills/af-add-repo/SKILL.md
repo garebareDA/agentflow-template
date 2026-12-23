@@ -22,6 +22,7 @@ disable-model-invocation: true
 5. 手元だけなら、CI で動かすコマンド（`ci.commands`、例: `[npm test]`）と、依存を入れるコマンド（`ci.install`、例: `npm ci`）
 6. サーバーで実装するか（`execution.repos: { <名前>: cloud }`。用意は `/af-cloud`）
 7. Web アプリで、画面を Chrome で確かめるか（`/af-chrome-qa`）
+8. エージェントのコンテナにない道具（コンパイラなど）が要るか。要るなら、その道具の入った image を `tools_image` に書く（README「エージェントにコンパイラなどの道具を渡す」）
 
 ## 手順
 1. 聞いたことから、`agentflow.local.yml` の `repositories` に足す行を示す（なければ `agentflow.local.yml.example` を写して作る）

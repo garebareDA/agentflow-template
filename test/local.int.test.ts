@@ -483,6 +483,12 @@ test("動かす前の確かめ: image がないか古いと止め、Lean のリ�
     const labels = new Map(images.map((i) => [i.tag, i.inputs]));
     const ok = await preflight({ db, cfg, root }, async (t) => labels.get(t) ?? null);
     assert.equal(ok.blocking.filter((b) => b.startsWith("image ")).length, 0);
+    // 重ねる image（tools_image）は、PC になければ止める。古いかは見ない（人が用意するもの）
+    const tooled = { ...cfg, repositories: cfg.repositories.map((r, i) => (i ? r : { ...r, tools_image: "my-toolchain" })) };
+    const noTools = await preflight({ db, cfg: tooled, root }, async (t) => labels.get(t) ?? null);
+    assert.equal(noTools.blocking.filter((b) => b.startsWith("tools_image my-toolchain")).length, 1);
+    const hasTools = await preflight({ db, cfg: tooled, root }, async (t) => labels.get(t) ?? "");
+    assert.equal(hasTools.blocking.filter((b) => b.startsWith("tools_image")).length, 0);
     const stale = await preflight({ db, cfg, root }, async () => "old");
     assert.match(stale.blocking.join("\n"), /が古い/);
   } finally {

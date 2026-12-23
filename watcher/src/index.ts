@@ -229,7 +229,8 @@ export async function tick(d: Deps): Promise<void> {
     const startedP = new Promise<"started">((r) => { started = () => { agentStarted = true; r("started"); }; });
     // どの役の実行にも、人が承認したスキルを足す（skills.ts）
     // リポジトリの Lean の版に合う image も選ぶ（preflight.ts）
-    const prepare = async (job: Job) => ({ ...(await withSkills(d, task, job)), image: job.image ?? imageForRepo(task.repo) });
+    const toolsImage = cfg.repositories.find((r) => r.name === task.repo)?.tools_image;
+    const prepare = async (job: Job) => ({ ...(await withSkills(d, task, job)), image: job.image ?? imageForRepo(task.repo), toolsImage });
     const runner: Runner = { run: async (job, still) => { started(); return d.runner.run(await prepare(job), still); } };
     const cloud: Runner | null = d.cloud
       ? { run: async (job, still) => { started(); return d.cloud!.run(await withSkills(d, task, job), still); } }

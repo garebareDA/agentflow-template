@@ -63,6 +63,20 @@ test("docker の引数に秘密の値を出さない", () => {
   assert.ok(!joined.includes("AGENTS.md"));                          // テンプレートの AGENTS.md（人と AI の決まり）は渡さない
 });
 
+test("tools_image は /tools にだけ重ね、書かなければ付けない", () => {
+  const args = dockerArgs({ ...job, toolsImage: "wii-mruby" }, opts, "n", {});
+  assert.equal(args[args.indexOf("--mount") + 1], "type=image,source=wii-mruby,destination=/tools");
+  assert.equal(args.at(-1), "agentflow-agent:latest");   // 動かす image は変わらない
+  assert.ok(!dockerArgs(job, opts, "n", {}).includes("--mount"));
+});
+
+test("tools_image に、マウントの指定を足せる名前は書けない", () => {
+  const base = parse(readFileSync("agentflow.yml", "utf8")) as Record<string, unknown>;
+  const cfg = (tools_image: unknown) => ({ ...base, repositories: [{ name: "x", stack: "common", tools_image }] });
+  assert.equal(validateConfig(cfg("ghcr.io/me/tools:1.2")).repositories[0]!.tools_image, "ghcr.io/me/tools:1.2");
+  for (const bad of ["a,destination=/agentflow", "a b", "-x", "", 1]) assert.throws(() => validateConfig(cfg(bad)), /tools_image/);
+});
+
 test("元の .git の config と hooks は読み取り専用で渡す", () => {
   const joined = dockerArgs(job, opts, "n", {}).join(" ");
   assert.ok(joined.includes("/r/.git:/r/.git:rw"));

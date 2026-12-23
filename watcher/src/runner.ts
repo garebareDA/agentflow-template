@@ -19,6 +19,7 @@ export interface Job {
   model?: string;          // reviewer_model など、役ごとに変えるとき
   files?: Record<string, string>;  // /out に置くほかのファイル（名前 → 中身）。メモリの本文など
   image?: string;          // リポジトリの Lean の版に合わせた image（preflight.ts）。なければ既定の image
+  toolsImage?: string;     // /tools に読み取り専用で重ねる image（repositories[].tools_image）
 }
 
 /** /out に置くファイルの名前は、1つの名前だけ（パスにしない）。 */
@@ -121,6 +122,7 @@ export function dockerArgs(job: Job, o: DockerOptions, name: string, env = proce
     "-v", `${resolve(o.agentflowDir, ".claude")}:/agentflow/.claude:ro`,
     "-w", job.worktree,
   ];
+  if (job.toolsImage) args.push("--mount", `type=image,source=${job.toolsImage},destination=/tools`);   // image のマウントは読み取り専用
   for (const k of AUTH_ENV) if (env[k]) args.push("-e", k);
   if (job.model) {
     if (!/^[A-Za-z0-9._:-]+$/.test(job.model)) throw new Error(`モデル名が不正: ${job.model}`);

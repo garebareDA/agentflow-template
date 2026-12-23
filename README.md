@@ -102,6 +102,20 @@ repositories:
 - 依存パッケージのファイル（`dependencies.files`）がブランチで変わっていたら、入れずに失敗にします（人の承認が要る）
 - `execution.local.runner` が `dry-run` のときは動かさずに通します
 
+### エージェントにコンパイラなどの道具を渡す
+エージェントのコンテナにない道具（ゲーム機向けのコンパイラなど）は、道具の入った image を `tools_image` に書くと、コンテナの `/tools` に読み取り専用で重ねます。エージェントの image は作り直しません。
+```yaml
+repositories:
+  - name: my-game
+    stack: common
+    tools_image: my-toolchain   # PC の Docker にある image
+```
+- image の中のファイルがそのまま見えます（例: image の `/opt/devkitpro` は `/tools/opt/devkitpro`）。PATH や環境変数は引き継がないので、使い方をリポジトリの AGENTS.md に書きます
+- image の中のものはエージェントから全部読めます。秘密の入った image は書きません
+- 動くのは、エージェントの image（Debian 12）と CPU の種類が合い、足りない共有ライブラリのない道具だけです
+- image が PC の Docker になければ、watcher は新しい仕事を取らずに知らせます
+- 手元で動かすときだけ効きます（サーバーの Docker、手元だけのときの CI、proof には重ねません）
+
 ### Nix で道具をそろえる
 `flake.nix` が、手元の流れに要る道具（Node 22、git、jq、psql と pgvector 入りの Postgres、docker と compose の CLI）をそろえます。Docker の本体は入らないので、別に起こします。Linux（x86_64、aarch64）と Apple シリコンの Mac で使えます（Intel Mac は nixpkgs 26.11 で外れました）。
 ```bash
