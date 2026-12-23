@@ -17,7 +17,7 @@ import { pool } from "../../taskdb/src/db.js";
 import { formatStatuses, isProblem, repoPath, strayRepos, syncRepos } from "../../taskdb/src/repos.js";
 import {
   busyAgents, claimFix, claimNext, claimTestWrite, claimPlan, claimStage, costForTask, costToday, enforceLimits, expireLeases,
-  expireStageLeases, runsToday, transition, type Task,
+  expireStageLeases, runsToday, shortenStageLease, transition, type Task,
 } from "../../taskdb/src/tasks.js";
 import { dailyAudit } from "./audit.js";
 import { dailyDigest } from "./digest.js";
@@ -131,6 +131,21 @@ export async function claimWork(
   return null;
 }
 
+/** レビューと QA が、エージェントを起こす前に失敗したとき（GitHub につながらないなど）に、試し直すまでの分。 */
+export const STAGE_RETRY_MINUTES = 5;
+
+/**
+ * 取った仕事が例外で終わったときの後始末。レビューと QA で、まだエージェントを起こしていなければ、リースの期限を待たずに試し直す。
+ * 起こした後はコンテナが残っているかもしれないので、縮めない。実装は、試し直すたびに試行の回数を使うので縮めない。
+ */
+export async function workFailed(d: Deps, task: Task, started: boolean, e: unknown): Promise<void> {
+  d.log(`${task.id}: ${e instanceof Error ? e.message : e}`);
+  if (started || !task.assignee || !["in_review", "qa"].includes(task.status)) return;
+  await step(d, task.id, async () => {
+    if (await shortenStageLease(d.db, task.id, task.assignee!, STAGE_RETRY_MINUTES)) d.log(`${task.id}: ${STAGE_RETRY_MINUTES} 分後に試し直す`);
+  });
+}
+
 const warned = new Set<string>();
 
 /** watcher の本体のファイルを作った時刻（npm run build で変わる）。 */
@@ -210,7 +225,8 @@ export async function tick(d: Deps): Promise<void> {
       continue;
     }
     let started = () => {};
-    const startedP = new Promise<"started">((r) => { started = () => r("started"); });
+    let agentStarted = false;
+    const startedP = new Promise<"started">((r) => { started = () => { agentStarted = true; r("started"); }; });
     // どの役の実行にも、人が承認したスキルを足す（skills.ts）
     // リポジトリの Lean の版に合う image も選ぶ（preflight.ts）
     const prepare = async (job: Job) => ({ ...(await withSkills(d, task, job)), image: job.image ?? imageForRepo(task.repo) });
@@ -219,7 +235,7 @@ export async function tick(d: Deps): Promise<void> {
       ? { run: async (job, still) => { started(); return d.cloud!.run(await withSkills(d, task, job), still); } }
       : null;
     const p = run({ ...d, runner, cloud }, task)
-      .catch((e: unknown) => log(`${task.id}: ${e instanceof Error ? e.message : e}`))
+      .catch((e: unknown) => workFailed(d, task, agentStarted, e))
       .then(() => "done" as const);
     running.push(p);
     if ((await Promise.race([p, startedP])) === "started") free--;

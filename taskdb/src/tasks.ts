@@ -288,6 +288,18 @@ export async function busyAgents(db: Q): Promise<number> {
   return Number(r.rows[0]?.n ?? 0);
 }
 
+/**
+ * レビューや QA の段階で、エージェントを起こす前に失敗したときに、リースを minutes 分後までに縮める。延ばすことはしない。
+ * すぐに外さないのは、同じ失敗を毎周くり返さないため。
+ */
+export async function shortenStageLease(db: Q, taskId: string, role: string, minutes: number): Promise<boolean> {
+  const r = await db.query(
+    `update tasks set lease_until = least(lease_until, now() + make_interval(mins => $3))
+      where id = $1 and assignee = $2 and assignee_type = 'agent' and status in ('in_review', 'qa')`,
+    [taskId, role, minutes]);
+  return (r.rowCount ?? 0) > 0;
+}
+
 /** レビューや QA の段階でリースが切れたものは、担当だけ外す。 */
 export async function expireStageLeases(db: Q): Promise<number> {
   const r = await db.query(

@@ -17,6 +17,7 @@ import {
 } from "../watcher/src/github.js";
 import type { AgentReport, Job, Runner, RunResult } from "../watcher/src/runner.js";
 import { runQa, runReview } from "../watcher/src/stages.js";
+import { workFailed } from "../watcher/src/index.js";
 import { importHumanFeedback, intakeIssue, syncPrs } from "../watcher/src/sync.js";
 
 const url = process.env.TEST_AGENT_DATABASE_URL;
@@ -203,6 +204,42 @@ test("CI が落ちたら、失敗を指摘にして直しに戻す", { skip: !ur
   assert.equal(reviewer.jobs.length, 0);    // CI が落ちていればレビュアーは動かさない
   const items = await db.query<{ source: string }>("select source from review_items where task_id = $1", [t.id]);
   assert.deepEqual(items.rows.map((r) => r.source), ["ci"]);
+  await db.end();
+});
+
+test("レビューがエージェントを起こす前に失敗したら、リースを縮めて試し直す", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { root, origin, cfg } = setup();
+  const gh = new FakeGitHub(origin);
+  const base = { db, cfg, root, log: () => {}, github: gh, push };
+  const t = await createTask(db, { title: "引き算", repo: "web", criteria: [{ kind: "checklist", body: "動く" }] }, "test", 3);
+  const v = (await transition(db, t.id, t.version, "ready", "test")).version;
+  await transition(db, t.id, v, "in_progress", "test", "claim", { assignee: "builder", assignee_type: "agent" });
+  await runBuilder({ ...base, runner: new WriteRunner({ "src/sub.ts": "export const sub = 1;\n" }) } as Deps, await row(db, t.id));
+
+  const hold = async (mins: number) => {
+    await db.query("update tasks set assignee = 'reviewer', assignee_type = 'agent', lease_until = now() + make_interval(mins => $2) where id = $1", [t.id, mins]);
+    return row(db, t.id);
+  };
+  const left = async () => Math.round(((await row(db, t.id)).lease_until!.getTime() - Date.now()) / 60_000);
+  gh.checkRuns = async () => { throw new Error("GitHub GET check-runs: 403"); };
+  const reviewer = new ReportRunner({ status: "done", summary: "", verdict: "approve", items: [] });
+
+  const task = await hold(30);
+  const err = await runReview({ ...base, runner: reviewer } as Deps, task).then(() => null, (e: unknown) => e);
+  assert.match(String(err), /403/);
+  await workFailed({ ...base, runner: reviewer } as Deps, task, false, err);
+  assert.equal(await left(), 5);
+  assert.equal((await row(db, t.id)).assignee, "reviewer");   // すぐには外さない（毎周くり返さない）
+
+  // 起こした後の失敗では縮めない。残りが短いときに延ばしもしない。ほかの役が取り直していれば触らない
+  await workFailed(base as unknown as Deps, await hold(30), true, err);
+  assert.equal(await left(), 30);
+  await workFailed(base as unknown as Deps, await hold(2), false, err);
+  assert.equal(await left(), 2);
+  await workFailed(base as unknown as Deps, { ...(await hold(30)), assignee: "qa" }, false, err);
+  assert.equal(await left(), 30);
+  await db.query("update tasks set assignee = null, assignee_type = null, lease_until = null where id = $1", [t.id]);
   await db.end();
 });
 
