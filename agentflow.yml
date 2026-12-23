@@ -120,7 +120,7 @@ limits:                      # リトライとコストの上限（回数は既�
   enabled: true
   max_attempts: 3
   max_runs_per_task: 12      # 試行、改善、レビュー対応の合計
-  daily_max_runs: 60         # 近づいたら新しい claim を止める
+  daily_max_runs: 120        # 近づいたら新しい claim を止める
   max_cost_usd_per_task: null
   daily_budget_usd: null     # 設定すると、超えた日は新しい claim を止める
 
