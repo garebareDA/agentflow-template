@@ -187,6 +187,35 @@ test("改善ループ: 指摘 → 同じ PR で直す → QA → approved → �
   await db.end();
 });
 
+test("合格に付いたメモは、直しに戻さず PR に残して QA に進む。人の指摘が残っていれば進まない", { skip: !url }, async () => {
+  const db = new pg.Pool({ connectionString: url });
+  const { root, origin, cfg } = setup();
+  const gh = new FakeGitHub(origin);
+  const base = { db, cfg, root, log: () => {}, github: gh, push };
+  const make = async (title: string, file: string) => {
+    const t = await createTask(db, { title, repo: "web", criteria: [{ kind: "checklist", body: "動く" }] }, "test", 3);
+    const v = (await transition(db, t.id, t.version, "ready", "test")).version;
+    await transition(db, t.id, v, "in_progress", "test", "claim", { assignee: "builder", assignee_type: "agent" });
+    await runBuilder({ ...base, runner: new WriteRunner({ [file]: "export const x = 1;\n" }) } as Deps, await row(db, t.id));
+    return t.id;
+  };
+  const notes = new ReportRunner({ status: "done", summary: "", verdict: "approve", items: [{ body: "後のタスクにするとよい", file: "src/a.ts", line: 1 }] });
+
+  const a = await make("メモつきの合格", "src/a.ts");
+  await runReview({ ...base, runner: notes } as Deps, await row(db, a));
+  const task = await row(db, a);
+  assert.equal(task.status, "qa");
+  assert.equal(task.improve_round, 0);
+  assert.ok(gh.comments.some((c) => c.n === task.pr_number && c.body.includes("合格") && c.body.includes("後のタスクにするとよい")));
+  assert.equal((await db.query("select 1 from review_items where task_id = $1", [a])).rowCount, 0);   // 後の直しで拾わせない
+
+  const b = await make("人の指摘が残る", "src/b.ts");
+  await db.query("insert into review_items (id, task_id, round, source, author, body) values ('ri_notes_h', $1, 0, 'human', 'garebareDA', '名前を変える')", [b]);
+  await runReview({ ...base, runner: notes } as Deps, await row(db, b));
+  assert.equal((await row(db, b)).status, "in_progress");
+  await db.end();
+});
+
 test("CI が落ちたら、失敗を指摘にして直しに戻す", { skip: !url }, async () => {
   const db = new pg.Pool({ connectionString: url });
   const { root, origin, cfg } = setup();

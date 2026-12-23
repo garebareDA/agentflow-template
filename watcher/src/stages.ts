@@ -185,15 +185,21 @@ export async function runReview(d: Deps, task: Task): Promise<void> {
   await d.db.query("insert into reviews (task_id, pr_number, reviewer, verdict) values ($1, $2, 'reviewer', $3)",
     [task.id, task.pr_number, report.verdict ?? "comment"]);
   const items = (report.items ?? []).map((i) => (i.file ? `${i.file}${i.line ? `:${i.line}` : ""} ${i.body}` : i.body));
-  await addItems(d, task, "reviewer", items);
+  // 合格に付いた items は直さなくてよいメモ。review_items には入れず（後の直しで拾わせない）、人が見る所に残すだけ
+  const approved = report.verdict === "approve";
+  if (!approved) await addItems(d, task, "reviewer", items);
   const human = await d.db.query("select 1 from review_items where task_id = $1 and source = 'human' and status = 'open'", [task.id]);
   if (items.length && !ctx.local && d.github) {
     await d.github.comment(ctx.owner, ctx.name, task.pr_number!,
-      `**agentflow のレビュアー**: ${items.length} 件の指摘を書いた役に戻します。\n\n${items.map((i) => `- ${i}`).join("\n")}`)
+      `**agentflow のレビュアー**: ${approved
+        ? `合格。直さなくてよいメモが ${items.length} 件あります。マージの前に見てください。`
+        : `${items.length} 件の指摘を書いた役に戻します。`}\n\n${items.map((i) => `- ${i}`).join("\n")}`)
       .catch(() => undefined);
+  } else if (items.length && approved) {
+    await notify(d, task, "review-notes", `レビュアーのメモ（直さなくてよいもの）: ${items.join(" / ")}`);
   }
   const next = reviewDecision({
-    verdict: report.verdict, items: items.length, openHumanItems: human.rowCount ?? 0,
+    verdict: report.verdict, openHumanItems: human.rowCount ?? 0,
     improveRound: task.improve_round, maxRounds: d.cfg.improve.max_rounds,
   });
   if (next === "qa") {
@@ -205,7 +211,7 @@ export async function runReview(d: Deps, task: Task): Promise<void> {
     }
     if (!d.cfg.qa.enabled) await announceApproved(d, task);
   } else {
-    await backToFix(d, task, ctx.version, `レビューの指摘 ${items.length} 件`);
+    await backToFix(d, task, ctx.version, approved ? "人の指摘が残っている" : `レビューの指摘 ${items.length} 件`);
   }
 }
 

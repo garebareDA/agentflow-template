@@ -19,12 +19,15 @@ export function ciState(runs: CheckRun[]): { state: CiState; failures: string[] 
 
 export type ReviewNext = "qa" | "fix" | "needs_human";
 
-/** レビュアーの結果から次を決める。指摘が残る限り直しに戻し、回数を使い切ったら人に渡す。 */
+/**
+ * レビュアーの結果から次を決める。不合格か、人の指摘が残る限り直しに戻し、回数を使い切ったら人に渡す。
+ * 合格に付いた items は直さなくてよいメモなので、止める理由にしない（直すものがなく needs_human で止まるのを防ぐ）。
+ */
 export function reviewDecision(p: {
-  verdict: "approve" | "request_changes" | undefined; items: number; openHumanItems: number;
+  verdict: "approve" | "request_changes" | undefined; openHumanItems: number;
   improveRound: number; maxRounds: number;
 }): ReviewNext {
-  const clean = p.verdict === "approve" && p.items === 0 && p.openHumanItems === 0;
+  const clean = p.verdict === "approve" && p.openHumanItems === 0;
   if (clean) return "qa";
   if (p.improveRound + 1 >= p.maxRounds) return "needs_human";
   return "fix";

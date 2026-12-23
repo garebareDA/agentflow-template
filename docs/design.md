@@ -41,7 +41,7 @@ GitHub の Issue はトリガーの1つとして DB にタスクとして取り�
 proposed | プランナー | 受け入れ条件が入っていて方針の範囲内なら ready。範囲外は人の承認待ち。あいまいな条件の書き直し案は、人が承認するまで ready にしない
 ready | ディスパッチャー | 依存タスクがすべて merged
 in_progress | ビルダー | PR を出したら in_review。リースが切れたら ready に戻る
-in_review | レビュアー（書いた役とは別） | 承認で qa、指摘があれば in_progress に戻して直す（改善ループ）
+in_review | レビュアー（書いた役とは別） | 承認で qa（付いた指摘は人へのメモ）、不合格なら in_progress に戻して直す（改善ループ）
 qa | QA | 受け入れ条件をすべて満たせば approved にして人に知らせる。満たさなければ in_progress
 approved | 人 | 人が PR をマージしたら merged。人のレビューで変更を求められたら in_progress に戻る
 merged | リリース | 人が release を実行したら released

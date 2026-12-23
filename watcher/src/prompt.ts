@@ -41,6 +41,8 @@ const REPORT: Record<PromptInput["role"], string[]> = {
     "- コードは変えない。コミットしない。",
     "- 終わったら /out/result.json に次の形で書く:",
     '  {"status": "done", "summary": "全体の所見", "verdict": "approve" | "request_changes", "items": [{"body": "指摘", "file": "パス", "line": 12}], "memory_rejects": ["断るメモリの id"]}',
+    "- マージの前に直すべきものが1つでもあれば request_changes にし、items に書く。条件を満たさない、壊れる、危ない、ルールに反する、のどれかなら必ずこちら。迷ったらこちら。",
+    "- approve の items は、直さなくてよいメモ（既知の制限、後のタスクの案、人が確かめること）だけ。書いた役には戻らず、人が見る所に残る。",
   ],
   qa: [
     "QA の進め方:",

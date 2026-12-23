@@ -23,12 +23,13 @@ test("CI の状態", () => {
 });
 
 test("レビューの次", () => {
-  const base = { verdict: "approve" as const, items: 0, openHumanItems: 0, improveRound: 0, maxRounds: 3 };
+  const base = { verdict: "approve" as const, openHumanItems: 0, improveRound: 0, maxRounds: 3 };
   assert.equal(reviewDecision(base), "qa");
-  assert.equal(reviewDecision({ ...base, items: 1 }), "fix");
   assert.equal(reviewDecision({ ...base, openHumanItems: 1 }), "fix");       // 人の指摘が残っていれば通さない
   assert.equal(reviewDecision({ ...base, verdict: "request_changes" }), "fix");
-  assert.equal(reviewDecision({ ...base, items: 2, improveRound: 2 }), "needs_human");
+  assert.equal(reviewDecision({ ...base, verdict: undefined }), "fix");       // 判定がなければ通さない
+  assert.equal(reviewDecision({ ...base, verdict: "request_changes", improveRound: 2 }), "needs_human");
+  assert.equal(reviewDecision({ ...base, improveRound: 2 }), "qa");
 });
 
 test("QA の次", () => {
